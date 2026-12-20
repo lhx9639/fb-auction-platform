@@ -1,34 +1,45 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FB競標遙控器</title><style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#0f1115;color:#f5f5f4;padding:env(safe-area-inset-top) 16px 40px}h1{font-size:28px;margin:24px 0 4px}.sub{color:#a8a29e;font-size:13px}.card{background:#1c1f26;border:1px solid #2c3038;border-radius:18px;padding:16px;margin:14px 0}input,button,select{width:100%;padding:14px;border-radius:12px;border:1px solid #3a3f4a;background:#12141a;color:#fff;font-size:16px;margin:6px 0}button{background:#eab308;color:#111;font-weight:800;border:0}button:disabled{opacity:.35}.ghost{background:#262a33;color:#fff}.chip{width:auto;padding:8px 12px;font-size:14px}.big{font-size:22px;font-weight:900}.muted{color:#a8a29e;font-size:13px}.ok{color:#4ade80}.bad{color:#f87171}.row{display:flex;gap:8px}.row>*{flex:1}details{margin:8px 0}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#0f1115;color:#f5f5f4;padding:env(safe-area-inset-top) 16px 40px}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:26px}.card{background:#1c1f26;border:1px solid #2c3038;border-radius:18px;padding:16px;margin:14px 0}input,button,select{width:100%;padding:14px;border-radius:12px;border:1px solid #3a3f4a;background:#12141a;color:#fff;font-size:16px;margin:6px 0}button{background:#eab308;color:#111;font-weight:800;border:0}.ghost{background:#262a33;color:#fff;width:auto}.row{display:flex;gap:8px}.row>*{flex:1}.muted{color:#a8a29e;font-size:13px}.ok{color:#4ade80}.bad{color:#f87171}dialog{background:#1c1f26;color:#fff;border:1px solid #444;border-radius:16px;width:90%}
 </style></head><body>
-<h1>FB競標遙控器</h1><div class="sub">貼連結快丟 · 平台自動拆標</div>
-<div class="card"><b>貼連結一鍵送拆標</b><input id="link" placeholder="facebook.com/..."><input id="note" placeholder="備註（選填）"><button onclick="sendSplit()">送平台自動拆標</button><div class="muted">平台拆商品樓、濾卡況/卡樓/推文抽獎干擾樓，你再勾樓層填頂標。</div></div>
-<details class="card"><summary><b>手動單筆快填（備援）</b></summary>
-<input id="lot" placeholder="樓層/品名"><input id="cid" placeholder="commentId（綁樓必填，同名不錯樓）">
-<div class="row"><input id="current" type="number" placeholder="現價"><input id="inc" type="number" value="100" placeholder="增額"></div>
-<input id="cap" type="number" placeholder="頂標">
-<div><button class="chip ghost" onclick="quickClose('21:30')">今晚21:30</button><button class="chip ghost" onclick="quickClose('22:00')">今晚22:00</button><button class="chip ghost" onclick="quickClose('22:30')">今晚22:30</button><button class="chip ghost" onclick="quickClose('23:00')">今晚23:00</button></div>
-<input id="close" type="datetime-local">
-<select id="ext"><option value="none">不延時</option><option value="lot5">單樓延5分</option><option value="all5">全文連動延5分（進位）</option></select>
-<details><summary class="muted">進階（選填）</summary><input id="market" type="number" placeholder="市價（選填）"><input id="leader" placeholder="目前最高者（選填）"></details>
-<div id="status" class="big">—</div><button id="send" onclick="sendCmd()">一鍵代標（送平台）</button></details>
-<div class="card"><b>已送</b><div id="log" class="muted">尚無</div></div>
+<header><h1>FB競標遙控器</h1><button class="ghost" onclick="goPlatform()">回主平台</button></header>
+<div class="card"><b>貼連結送拆標</b>
+<div class="row"><input id="link" placeholder="facebook.com/share/p/..."><button class="ghost" onclick="pasteLink()">貼上</button><button class="ghost" onclick="linkEl.value=''">×</button></div>
+<input id="note" placeholder="備註（選填）">
+<details><summary class="muted">後端設定</summary><input id="api" placeholder="後端 API 網址（未填=未串接）"><input id="platform" placeholder="主平台網址"></details>
+<button onclick="sendSplit(false)">送拆標</button><div id="msg" class="muted"></div></div>
+<details class="card"><summary><b>手動備援</b></summary><input id="lot" placeholder="樓層/品名"><input id="cid" placeholder="commentId"><div class="row"><input id="current" type="number" placeholder="現價"><input id="inc" type="number" value="100"></div><input id="cap" type="number" placeholder="頂標"><div class="row"><button class="ghost" onclick="quickClose('21:30')">21:30</button><button class="ghost" onclick="quickClose('22:00')">22:00</button><button class="ghost" onclick="quickClose('22:30')">22:30</button><button class="ghost" onclick="quickClose('23:00')">23:00</button></div><input id="close" type="datetime-local"><select id="ext"><option>不延時</option><option>單樓延5分</option><option>全文連動延5分</option></select><details><summary class="muted">進階選填</summary><input id="market" type="number" placeholder="市價（選填）"><input id="leader" placeholder="最高者（選填）"></details><button onclick="sendManual()">送平台</button></details>
+<div class="card"><b>紀錄</b><div id="log"></div></div>
+<dialog id="dup"><p>這連結送過了</p><button onclick="dup.close();goPlatform()">前往查看</button><button class="ghost" onclick="dup.close();sendSplit(true)">強制重新拆標</button></dialog>
 <script>
-const $=id=>document.getElementById(id);
-function quickClose(t){let d=new Date(),[h,m]=t.split(':');d.setHours(h,m,0,0);$('close').value=d.toISOString().slice(0,16);check()}
-function vals(){return{link:$('link').value.trim(),lot:$('lot').value.trim(),cid:$('cid').value.trim(),cur:+$('current').value||0,inc:+$('inc').value||100,market:+$('market').value||0,cap:+$('cap').value||0,leader:$('leader').value.trim(),close:$('close').value,ext:$('ext').value}}
-function check(){let v=vals(),next=v.cur+v.inc,lock=false,msgs=[];
-if(v.leader.includes('張睿')||/shin/i.test(v.leader)){msgs.push('最高者保護·不搶');lock=true}
-if(v.cap&&next>v.cap){msgs.push('超頂標');lock=true}
-if(v.market&&v.cap>v.market*.7){msgs.push('頂標超市價70%');lock=true}
-if(!v.cid)msgs.push('缺commentId鎖定');
-$('status').innerHTML='下一喊 NT$'+next.toLocaleString()+(msgs.length?' <span class=bad>'+msgs.join('·')+'</span>':' <span class=ok>可代標</span>');
-$('send').disabled=lock||!v.link||!v.lot||!v.cap||!v.cid;return{...v,next}}
-['link','lot','cid','current','inc','market','cap','leader','close','ext'].forEach(id=>$(id).oninput=check);
-const RULES='抓取:由新到舊/所有留言,展開...更多,濾卡況樓/卡樓/推文抽獎樓,以commentId綁樓同名不錯樓';
-async function share(t){let s=JSON.parse(localStorage.getItem('sent')||'[]');if(s.some(x=>x.c===t)){alert('已送過');return}s.push({t:new Date().toLocaleString(),c:t});localStorage.setItem('sent',JSON.stringify(s));render();if(navigator.share)try{await navigator.share({text:t})}catch(e){}else{await navigator.clipboard.writeText(t);alert('已複製，貼到平台聊天')}}
-function sendSplit(){let u=$('link').value.trim();if(!u)return alert('貼連結');share(''+u+($('note').value?' 備註:'+$('note').value:'')+' '+RULES+' 拆完勾樓層填頂標')}
-function sendCmd(){let v=check();share(''+v.link+' 樓層:'+v.lot+' commentId:'+v.cid+' 現價:'+v.cur+' 增額:'+v.inc+' 下一喊:'+v.next+' 頂標:'+v.cap+(v.market?' 市價:'+v.market:'')+(v.close?' 結標:'+v.close.replace('T',' '):'')+' 延時:'+({none:'不延時',lot5:'單樓延5分',all5:'全文連動延5分進位21:26→21:35,任一樓新出價全樓同步順延T-6'}[v.ext])+' T-6純數字回commentId樓,超頂不喊,張睿不搶,冪等 '+RULES)}
-function render(){let s=JSON.parse(localStorage.getItem('sent')||'[]');$('log').innerHTML=s.length?s.slice().reverse().map(x=>x.t+'<br>'+x.c.replace(/</g,'&lt;')).join('<hr>'):'尚無'}
-check();render();
+const $=id=>document.getElementById(id),linkEl=$('link');
+$('api').value=localStorage.api||'';$('platform').value=localStorage.platform||'';
+function goPlatform(){let u=$('platform').value.trim();if(u)location.href=u;else $('msg').textContent='尚未設定主平台網址'}
+async function pasteLink(){try{linkEl.value=await navigator.clipboard.readText()}catch(e){$('msg').textContent='貼上失敗，請長按輸入框貼上'}}
+function quickClose(t){let d=new Date(),[h,m]=t.split(':');d.setHours(h,m,0,0);$('close').value=d.toISOString().slice(0,16)}
+function jobs(){return JSON.parse(localStorage.jobs||'[]')}function save(j){localStorage.jobs=JSON.stringify(j);render()}
+async function sendSplit(force){
+ let url=linkEl.value.trim();if(!url){$('msg').textContent='先貼連結';return}
+ if(!force&&jobs().some(j=>j.url===url)){$('dup').showModal();return}
+ localStorage.api=$('api').value.trim();localStorage.platform=$('platform').value.trim();
+ let job={url,note:$('note').value.trim(),time:new Date().toLocaleString(),status:'解析連結中',jobId:'',title:''};
+ let j=jobs();j.unshift(job);save(j);linkEl.value='';$('note').value='';
+ let api=$('api').value.trim();
+ if(!api){job.status='拆標失敗（原因：未串接後端 API）';save(j);return}
+ try{
+  let r=await fetch(api.replace(/\/$/,'')+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,note:job.note,force})});
+  let d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+  Object.assign(job,d,{status:d.status||'拆標中'});save(j);poll(job,j);
+ }catch(e){job.status='拆標失敗（原因：'+e.message+'）';save(j)}
+}
+async function poll(job,j){
+ let api=$('api').value.trim();if(!api||!job.jobId)return;
+ for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,3000));
+  try{let r=await fetch(api.replace(/\/$/,'')+'/jobs/'+encodeURIComponent(job.jobId));let d=await r.json();Object.assign(job,d);save(j);
+   if(/已拆出|失敗/.test(job.status))return}catch(e){job.status='拆標失敗（原因：'+e.message+'）';save(j);return}}
+}
+function sendManual(){let t=[linkEl.value,$('lot').value,'commentId:'+$('cid').value,'頂標:'+$('cap').value,'結標:'+$('close').value,$('ext').value].join(' ');
+ if(navigator.share)navigator.share({text:t});else navigator.clipboard.writeText(t)}
+function esc(s){return String(s||'').replace(/</g,'&lt;')}
+function render(){let j=jobs();$('log').innerHTML=j.length?j.map((x,i)=>`<div class=card><b>${esc(x.title||x.url)}</b><div class=muted>${esc(x.time)} ${esc(x.note)}</div><div>jobId：${esc(x.jobId||'—')}</div><div class="${/失敗/.test(x.status)?'bad':'ok'}">${esc(x.status)}</div>${/已拆出/.test(x.status)?'<button onclick="goPlatform()">前往勾選頂標</button>':''}${/失敗/.test(x.status)?`<button onclick="linkEl.value='${esc(x.url)}';sendSplit(true)">重新拆標</button>`:''}</div>`).join(''):'尚無'}
+render();
 </script></body></html>
