@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FB競標</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#0f1115;color:#f5f5f4;padding:env(safe-area-inset-top) 16px 90px}h1{font-size:28px;margin:24px 0 4px}.sub{color:#a8a29e;font-size:13px}.card{background:#1c1f26;border:1px solid #2c3038;border-radius:18px;padding:16px;margin:14px 0}input,button{width:100%;padding:14px;border-radius:12px;border:1px solid #3a3f4a;background:#12141a;color:#fff;font-size:16px;margin:6px 0}button{background:#eab308;color:#111;font-weight:700;border:0}.ghost{background:#262a33;color:#fff}.row{display:flex;justify-content:space-between;gap:8px}.big{font-size:24px;font-weight:800}.tag{color:#4ade80;font-weight:700}.muted{color:#a8a29e;font-size:13px}nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#15171d;padding:10px calc(10px + env(safe-area-inset-bottom))}nav button{flex:1;margin:0 4px;background:transparent;color:#d6d3d1}nav button.on{color:#eab308}
+</style></head><body>
+<h1>FB競標</h1><div class="sub">本地版 · 資料存手機</div>
+<section id="home">
+<div class="card"><b>貼競標連結</b><input id="link" placeholder="facebook.com/..."><button onclick="openFb()">開啟貼文</button></div>
+<div class="card"><b>65折快算</b><input id="market" type="number" placeholder="市價 NT$"><input id="current" type="number" placeholder="現價 NT$"><div id="calc" class="big">—</div><div class="muted">65折線 / 70折頂標上限</div></div>
+</section>
+<section id="lots" hidden>
+<div class="card"><b>加入待代標</b><input id="name" placeholder="品名 / 樓層"><input id="price" type="number" placeholder="現價"><input id="cap" type="number" placeholder="頂標"><input id="close" type="datetime-local"><button onclick="addLot()">加入</button></div>
+<div id="list"></div>
+</section>
+<section id="push" hidden><div class="card"><b>推文確認</b><p class="muted">逐件確認後才送，不自動推文。</p><input id="pushText" value="推推 老闆大氣老闆超帥老闆超有魅力老闆抽我祝老闆鑑定都BGS黑10"><button class="ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText(pushText.value);alert('已複製，貼到推文區回覆')">複製推文</button></div></section>
+<nav><button class="on" onclick="tab('home',this)">首頁</button><button onclick="tab('lots',this)">待代標</button><button onclick="tab('push',this)">推文</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+function tab(id,btn){['home','lots','push'].forEach(x=>$(x).hidden=x!==id);document.querySelectorAll('nav button').forEach(b=>b.classList.remove('on'));btn.classList.add('on');render()}
+function openFb(){let u=$('link').value.trim();if(!u)return alert('先貼連結');u=u.replace('www.facebook.com','m.facebook.com');window.open(u,'_blank')}
+function calc(){let m=+$('market').value,c=+$('current').value;if(!m||!c)return $('calc').textContent='—';let p=Math.round(c/m*100);$('calc').innerHTML=p+'折 '+(p<=65?'<span class=tag>可收</span>':p<=70?'頂標內':'<span style=color:#f87171>不標</span>')+'<div class=muted>65折 NT$'+Math.round(m*.65).toLocaleString()+' · 70折 NT$'+Math.round(m*.7).toLocaleString()+'</div>'}
+$('market').oninput=$('current').oninput=calc;
+let lots=JSON.parse(localStorage.getItem('lots')||'[]');
+function addLot(){if(!$('name').value)return;lots.push({name:$('name').value,price:+$('price').value||0,cap:+$('cap').value||0,close:$('close').value});localStorage.setItem('lots',JSON.stringify(lots));render()}
+function del(i){lots.splice(i,1);localStorage.setItem('lots',JSON.stringify(lots));render()}
+function render(){$('list').innerHTML=lots.map((l,i)=>`<div class=card><div class=row><b>${l.name.replace(/</g,'&lt;')}</b><span class=big>NT$${l.price.toLocaleString()}</span></div><div class=muted>頂標 NT$${l.cap.toLocaleString()} ${l.close?'· '+l.close.replace('T',' '):''}</div><button class=ghost onclick=del(${i})>移除</button></div>`).join('')||'<div class=card muted>尚無待代標</div>'}
+render();
+</script></body></html>
