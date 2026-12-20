@@ -17,8 +17,9 @@ function goPlatform(){let u=$('platform').value.trim();if(u)location.href=u;else
 async function pasteLink(){try{linkEl.value=await navigator.clipboard.readText()}catch(e){$('msg').textContent='貼上失敗，請長按輸入框貼上'}}
 function quickClose(t){let d=new Date(),[h,m]=t.split(':');d.setHours(h,m,0,0);$('close').value=d.toISOString().slice(0,16)}
 function jobs(){return JSON.parse(localStorage.jobs||'[]')}function save(j){localStorage.jobs=JSON.stringify(j);render()}
+function normUrl(u){return u.trim().replace(/\s+/g,'').replace(/^https?:\/\//i,'https://')}
 async function sendSplit(force){
- let url=linkEl.value.trim();if(!url){$('msg').textContent='先貼連結';return}
+ let url=normUrl(linkEl.value);linkEl.value=url;if(!url){$('msg').textContent='先貼連結';return}
  if(!force&&jobs().some(j=>j.url===url)){$('dup').showModal();return}
  localStorage.api=$('api').value.trim();localStorage.platform=$('platform').value.trim();
  let job={url,note:$('note').value.trim(),time:new Date().toLocaleString(),status:'解析連結中',jobId:'',title:''};
