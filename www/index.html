@@ -1,33 +1,34 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FB競標遙控器</title><style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#0f1115;color:#f5f5f4;padding:env(safe-area-inset-top) 16px 40px}h1{font-size:28px;margin:24px 0 4px}.sub{color:#a8a29e;font-size:13px}.card{background:#1c1f26;border:1px solid #2c3038;border-radius:18px;padding:16px;margin:14px 0}input,button,select{width:100%;padding:14px;border-radius:12px;border:1px solid #3a3f4a;background:#12141a;color:#fff;font-size:16px;margin:6px 0}button{background:#eab308;color:#111;font-weight:800;border:0}button:disabled{opacity:.35}.ghost{background:#262a33;color:#fff}.danger{background:#7f1d1d;color:#fff}.big{font-size:26px;font-weight:900}.muted{color:#a8a29e;font-size:13px}.ok{color:#4ade80;font-weight:800}.bad{color:#f87171;font-weight:800}.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#0f1115;color:#f5f5f4;padding:env(safe-area-inset-top) 16px 40px}h1{font-size:28px;margin:24px 0 4px}.sub{color:#a8a29e;font-size:13px}.card{background:#1c1f26;border:1px solid #2c3038;border-radius:18px;padding:16px;margin:14px 0}input,button,select{width:100%;padding:14px;border-radius:12px;border:1px solid #3a3f4a;background:#12141a;color:#fff;font-size:16px;margin:6px 0}button{background:#eab308;color:#111;font-weight:800;border:0}button:disabled{opacity:.35}.ghost{background:#262a33;color:#fff}.chip{width:auto;padding:8px 12px;font-size:14px}.big{font-size:22px;font-weight:900}.muted{color:#a8a29e;font-size:13px}.ok{color:#4ade80}.bad{color:#f87171}.row{display:flex;gap:8px}.row>*{flex:1}details{margin:8px 0}
 </style></head><body>
-<h1>FB競標遙控器</h1><div class="sub">連 FB競標智慧平台 · 一鍵代標 · 不內建FB登入</div>
-<div class="card"><b>1 貼競標連結</b><input id="link" placeholder="facebook.com/..."><input id="lot" placeholder="樓層/品名 例 E 色違伊布"><div class="row"><input id="current" type="number" placeholder="現價"><input id="inc" type="number" value="100" placeholder="增額"></div><div class="row"><input id="market" type="number" placeholder="市價"><input id="cap" type="number" placeholder="頂標"></div><input id="leader" placeholder="目前最高者（張睿/Shin會鎖）"><input id="close" type="datetime-local"><div id="status" class="big">—</div><div id="hint" class="muted"></div></div>
-<div class="card"><b>2 一鍵送平台代標</b><button id="send" onclick="sendCmd()">一鍵代標（送平台）</button><button class="ghost" onclick="copyCmd()">複製代標指令</button><button class="ghost" onclick="openFb()">開FB貼文確認</button><div class="muted">指令含連結/樓層/頂標/T-6，平台收到後依頂標鎖、張睿不搶、冪等防重複執行；已送過同指令會鎖住不重送。</div></div>
-<div class="card"><b>已送紀錄</b><div id="log" class="muted">尚無</div><button class="danger" onclick="if(confirm('清除已送紀錄？')){localStorage.removeItem('sent');render()}">清除紀錄</button></div>
+<h1>FB競標遙控器</h1><div class="sub">貼連結快丟 · 平台自動拆標</div>
+<div class="card"><b>貼連結一鍵送拆標</b><input id="link" placeholder="facebook.com/..."><input id="note" placeholder="備註（選填）"><button onclick="sendSplit()">送平台自動拆標</button><div class="muted">平台拆商品樓、濾卡況/卡樓/推文抽獎干擾樓，你再勾樓層填頂標。</div></div>
+<details class="card"><summary><b>手動單筆快填（備援）</b></summary>
+<input id="lot" placeholder="樓層/品名"><input id="cid" placeholder="commentId（綁樓必填，同名不錯樓）">
+<div class="row"><input id="current" type="number" placeholder="現價"><input id="inc" type="number" value="100" placeholder="增額"></div>
+<input id="cap" type="number" placeholder="頂標">
+<div><button class="chip ghost" onclick="quickClose('21:30')">今晚21:30</button><button class="chip ghost" onclick="quickClose('22:00')">今晚22:00</button><button class="chip ghost" onclick="quickClose('22:30')">今晚22:30</button><button class="chip ghost" onclick="quickClose('23:00')">今晚23:00</button></div>
+<input id="close" type="datetime-local">
+<select id="ext"><option value="none">不延時</option><option value="lot5">單樓延5分</option><option value="all5">全文連動延5分（進位）</option></select>
+<details><summary class="muted">進階（選填）</summary><input id="market" type="number" placeholder="市價（選填）"><input id="leader" placeholder="目前最高者（選填）"></details>
+<div id="status" class="big">—</div><button id="send" onclick="sendCmd()">一鍵代標（送平台）</button></details>
+<div class="card"><b>已送</b><div id="log" class="muted">尚無</div></div>
 <script>
 const $=id=>document.getElementById(id);
-function vals(){return{link:$('link').value.trim(),lot:$('lot').value.trim(),cur:+$('current').value||0,inc:+$('inc').value||100,market:+$('market').value||0,cap:+$('cap').value||0,leader:$('leader').value.trim(),close:$('close').value}}
-function check(){let v=vals(),next=v.cur+v.inc,msgs=[],lock=false;
- if(v.leader.includes('張睿')){msgs.push('張睿最高·不搶');lock=true}
- if(/shin/i.test(v.leader)){msgs.push('Shin最高·不喊');lock=true}
- if(v.cap&&next>v.cap){msgs.push('下一喊 '+next.toLocaleString()+' 超頂標·請提高頂標');lock=true}
- if(v.market&&v.cap>v.market*.7){msgs.push('頂標超市價70%·不標');lock=true}
- if(!v.link||!v.lot||!v.cap)msgs.push('填連結/樓層/頂標');
- let pct=v.market?Math.round(v.cur/v.market*100):null;
- $('status').innerHTML=(pct!==null?pct+'折 ':'')+'下一喊 NT$'+next.toLocaleString()+(msgs.length?' <span class=bad>鎖定</span>':' <span class=ok>可代標</span>');
- $('hint').textContent=msgs.join(' · ')||('65折線 NT$'+Math.round(v.market*.65).toLocaleString()+' · 70折上限 NT$'+Math.round(v.market*.7).toLocaleString());
- $('send').disabled=lock||!v.link||!v.lot||!v.cap;return{...v,next,lock}}
-['link','lot','current','inc','market','cap','leader','close'].forEach(id=>$(id).oninput=check);
-function cmd(){let v=check();return '【一鍵代標】'+v.link+' 樓層:'+v.lot+' 現價:'+v.cur+' 增額:'+v.inc+' 下一喊:'+v.next+' 頂標:'+v.cap+(v.market?' 市價:'+v.market:'')+(v.close?' 結標:'+v.close.replace('T',' ')+' T-6代標':'')+' 純數字回覆正確樓層，超頂不喊，張睿最高不搶，冪等防重複'}
-function key(){let v=vals();return v.link+'|'+v.lot+'|'+v.cap}
-function sent(){return JSON.parse(localStorage.getItem('sent')||'[]')}
-async function sendCmd(){let s=sent(),k=key();if(s.some(x=>x.k===k)){alert('已送過，不重複送');return}
- s.push({k,t:new Date().toLocaleString(),c:cmd()});localStorage.setItem('sent',JSON.stringify(s));render();
- if(navigator.share){try{await navigator.share({title:'一鍵代標',text:cmd()})}catch(e){}}
- else{await navigator.clipboard.writeText(cmd());alert('指令已複製，貼到 Muse 平台聊天送出')}}
-async function copyCmd(){await navigator.clipboard.writeText(cmd());alert('已複製')}
-function openFb(){let u=$('link').value.trim();if(!u)return alert('先貼連結');window.open(u.replace('www.facebook.com','m.facebook.com'),'_blank')}
-function render(){let s=sent();$('log').innerHTML=s.length?s.slice().reverse().map(x=>'<div>'+x.t+'<br>'+x.c.replace(/</g,'&lt;')+'</div><hr>').join(''):'尚無'}
+function quickClose(t){let d=new Date(),[h,m]=t.split(':');d.setHours(h,m,0,0);$('close').value=d.toISOString().slice(0,16);check()}
+function vals(){return{link:$('link').value.trim(),lot:$('lot').value.trim(),cid:$('cid').value.trim(),cur:+$('current').value||0,inc:+$('inc').value||100,market:+$('market').value||0,cap:+$('cap').value||0,leader:$('leader').value.trim(),close:$('close').value,ext:$('ext').value}}
+function check(){let v=vals(),next=v.cur+v.inc,lock=false,msgs=[];
+if(v.leader.includes('張睿')||/shin/i.test(v.leader)){msgs.push('最高者保護·不搶');lock=true}
+if(v.cap&&next>v.cap){msgs.push('超頂標');lock=true}
+if(v.market&&v.cap>v.market*.7){msgs.push('頂標超市價70%');lock=true}
+if(!v.cid)msgs.push('缺commentId鎖定');
+$('status').innerHTML='下一喊 NT$'+next.toLocaleString()+(msgs.length?' <span class=bad>'+msgs.join('·')+'</span>':' <span class=ok>可代標</span>');
+$('send').disabled=lock||!v.link||!v.lot||!v.cap||!v.cid;return{...v,next}}
+['link','lot','cid','current','inc','market','cap','leader','close','ext'].forEach(id=>$(id).oninput=check);
+const RULES='抓取:由新到舊/所有留言,展開...更多,濾卡況樓/卡樓/推文抽獎樓,以commentId綁樓同名不錯樓';
+async function share(t){let s=JSON.parse(localStorage.getItem('sent')||'[]');if(s.some(x=>x.c===t)){alert('已送過');return}s.push({t:new Date().toLocaleString(),c:t});localStorage.setItem('sent',JSON.stringify(s));render();if(navigator.share)try{await navigator.share({text:t})}catch(e){}else{await navigator.clipboard.writeText(t);alert('已複製，貼到平台聊天')}}
+function sendSplit(){let u=$('link').value.trim();if(!u)return alert('貼連結');share(''+u+($('note').value?' 備註:'+$('note').value:'')+' '+RULES+' 拆完勾樓層填頂標')}
+function sendCmd(){let v=check();share(''+v.link+' 樓層:'+v.lot+' commentId:'+v.cid+' 現價:'+v.cur+' 增額:'+v.inc+' 下一喊:'+v.next+' 頂標:'+v.cap+(v.market?' 市價:'+v.market:'')+(v.close?' 結標:'+v.close.replace('T',' '):'')+' 延時:'+({none:'不延時',lot5:'單樓延5分',all5:'全文連動延5分進位21:26→21:35,任一樓新出價全樓同步順延T-6'}[v.ext])+' T-6純數字回commentId樓,超頂不喊,張睿不搶,冪等 '+RULES)}
+function render(){let s=JSON.parse(localStorage.getItem('sent')||'[]');$('log').innerHTML=s.length?s.slice().reverse().map(x=>x.t+'<br>'+x.c.replace(/</g,'&lt;')).join('<hr>'):'尚無'}
 check();render();
 </script></body></html>
