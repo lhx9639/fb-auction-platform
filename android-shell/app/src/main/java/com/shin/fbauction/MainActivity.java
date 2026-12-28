@@ -1,0 +1,940 @@
+package com.shin.fbauction;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * FB競標 thin shell.
+ *
+ * The platform (Muse Space "fbjing-biao-zhi-hui-ping-tai") has no public
+ * HTTPS URL yet, so this shell deliberately hard-codes NO platform URL:
+ * on first launch the user pastes the platform URL, it is persisted in
+ * SharedPreferences, and every later launch loads it directly. It can be
+ * changed any time via 更多 → 修改平台網址.
+ *
+ * Self-update reads version.json from the GitHub repo and installs the
+ * APK attached to the "apk-latest" release (fixed signing key, so the
+ * update installs over the previous version).
+ */
+public class MainActivity extends Activity {
+
+    private static final String TAG = "FbAuctionShell";
+    private static final String PREFS = "fb_auction_shell";
+    private static final String KEY_PLATFORM_URL = "platform_url";
+    private static final String VERSION_JSON_URL =
+            "https://raw.githubusercontent.com/lhx9639/fb-auction-platform/main/version.json";
+    private static final String FILE_PROVIDER_AUTHORITY = "com.shin.fbauction.fileprovider";
+    private static final int FILE_CHOOSER_REQUEST = 1001;
+
+    private static final int COLOR_BG = Color.parseColor("#0A0B0E");
+    private static final int COLOR_SURFACE = Color.parseColor("#14161C");
+    private static final int COLOR_GOLD = Color.parseColor("#E8B84B");
+    private static final int COLOR_TEXT = Color.parseColor("#F2F3F5");
+    private static final int COLOR_MUTED = Color.parseColor("#9AA0AE");
+
+    private SharedPreferences prefs;
+    private WebView webView;
+    private View setupView;
+    private EditText setupUrlInput;
+    private ProgressBar pageProgress;
+
+    private ValueCallback<Uri[]> filePathCallback;
+    private long lastBackPressAt = 0L;
+    private volatile boolean downloadCancelled = false;
+    private volatile boolean updateCheckInFlight = false;
+    private String pendingUpdateApkUrl = null;
+    private String latestWebBuildVersion = null;
+
+    // ------------------------------------------------------------------ UI
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        Window window = getWindow();
+        window.setStatusBarColor(COLOR_BG);
+        window.setNavigationBarColor(COLOR_BG);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+
+        root.addView(buildTopBar());
+
+        pageProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pageProgress.setMax(100);
+        pageProgress.setVisibility(View.GONE);
+        root.addView(pageProgress, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+
+        FrameLayout content = new FrameLayout(this);
+        webView = buildWebView();
+        content.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setupView = buildSetupView();
+        content.addView(setupView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+
+        String platformUrl = getPlatformUrl();
+        if (platformUrl == null) {
+            showSetup(null);
+        } else {
+            hideSetup();
+            webView.loadUrl(platformUrl);
+        }
+
+        // Silent update check on every launch.
+        checkForUpdate(false);
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(COLOR_SURFACE);
+        bar.setPadding(dp(16), dp(6), dp(8), dp(6));
+
+        TextView title = new TextView(this);
+        title.setText("FB競標");
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(17f);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        bar.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button reload = topBarButton("重新整理");
+        reload.setOnClickListener(v -> {
+            if (getPlatformUrl() != null) {
+                webView.reload();
+            }
+        });
+        bar.addView(reload);
+
+        Button more = topBarButton("更多 ⋯");
+        more.setOnClickListener(v -> showMoreMenu());
+        bar.addView(more);
+        return bar;
+    }
+
+    private Button topBarButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(COLOR_GOLD);
+        b.setTextSize(14f);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setAllCaps(false);
+        return b;
+    }
+
+    private View buildSetupView() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(COLOR_BG);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(40), dp(24), dp(24));
+        scroll.addView(box);
+
+        TextView title = new TextView(this);
+        title.setText("第一次使用：貼上平台網址");
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(20f);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        box.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText("平台目前沒有公開的固定網址，所以這個 App 不寫死任何網址。"
+                + "請貼上平台網址，儲存後之後開啟就會直接載入；"
+                + "網址只存在這支手機，隨時可在「更多 → 修改平台網址」更換。");
+        hint.setTextColor(COLOR_MUTED);
+        hint.setTextSize(14f);
+        hint.setPadding(0, dp(12), 0, dp(20));
+        box.addView(hint);
+
+        setupUrlInput = new EditText(this);
+        setupUrlInput.setHint("https://…（長按可貼上）");
+        setupUrlInput.setHintTextColor(COLOR_MUTED);
+        setupUrlInput.setTextColor(COLOR_TEXT);
+        setupUrlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        setupUrlInput.setSingleLine(false);
+        box.addView(setupUrlInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button paste = new Button(this);
+        paste.setText("從剪貼簿貼上");
+        paste.setAllCaps(false);
+        paste.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm != null ? cm.getPrimaryClip() : null;
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence text = clip.getItemAt(0).coerceToText(this);
+                if (text != null && text.length() > 0) {
+                    setupUrlInput.setText(text.toString().trim());
+                    setupUrlInput.setSelection(setupUrlInput.getText().length());
+                    return;
+                }
+            }
+            toast("剪貼簿是空的，請先複製平台網址");
+        });
+        LinearLayout.LayoutParams pasteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pasteLp.topMargin = dp(12);
+        box.addView(paste, pasteLp);
+
+        Button save = new Button(this);
+        save.setText("儲存並開啟平台");
+        save.setAllCaps(false);
+        save.setTextColor(Color.BLACK);
+        save.setBackgroundColor(COLOR_GOLD);
+        save.setOnClickListener(v -> {
+            String normalized = normalizeUrl(setupUrlInput.getText().toString());
+            if (normalized == null) {
+                toast("網址格式不正確，請貼上完整的 https:// 網址");
+                return;
+            }
+            savePlatformUrl(normalized);
+            hideSetup();
+            webView.loadUrl(normalized);
+        });
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveLp.topMargin = dp(12);
+        box.addView(save, saveLp);
+        return scroll;
+    }
+
+    private void showSetup(String prefill) {
+        setupView.setVisibility(View.VISIBLE);
+        webView.setVisibility(View.GONE);
+        if (prefill != null) {
+            setupUrlInput.setText(prefill);
+        }
+    }
+
+    private void hideSetup() {
+        setupView.setVisibility(View.GONE);
+        webView.setVisibility(View.VISIBLE);
+    }
+
+    // -------------------------------------------------------------- WebView
+
+    private WebView buildWebView() {
+        WebView wv = new WebView(this);
+        wv.setBackgroundColor(COLOR_BG);
+
+        WebSettings s = wv.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowContentAccess(true);
+        s.setAllowFileAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setSupportMultipleWindows(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        String ua = s.getUserAgentString();
+        s.setUserAgentString(ua + " FbAuctionShell/" + currentVersionName());
+
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(wv, true);
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleNavigation(request.getUrl().toString());
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleNavigation(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                CookieManager.getInstance().flush();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    toast("頁面載入失敗，請確認網路後點「重新整理」");
+                }
+            }
+        });
+
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 100) {
+                    pageProgress.setVisibility(View.GONE);
+                } else {
+                    pageProgress.setVisibility(View.VISIBLE);
+                    pageProgress.setProgress(newProgress);
+                }
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view,
+                                             ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = callback;
+                Intent intent = params.createIntent();
+                try {
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    toast("找不到可選擇檔案的 App");
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("確定", (d, w) -> result.confirm())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("確定", (d, w) -> result.confirm())
+                        .setNegativeButton("取消", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView view, String url, String message,
+                                      String defaultValue, JsPromptResult result) {
+                EditText input = new EditText(MainActivity.this);
+                input.setText(defaultValue);
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setView(input)
+                        .setPositiveButton("確定",
+                                (d, w) -> result.confirm(input.getText().toString()))
+                        .setNegativeButton("取消", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+        });
+
+        wv.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                        String mimeType, long contentLength) {
+                openExternal(url);
+            }
+        });
+        return wv;
+    }
+
+    /**
+     * Platform host (and its subdomains) stays inside the shell; every other
+     * host — facebook.com, snkrdunk.com, getcollectr.com, … — opens in the
+     * external app / browser so logins and marketplaces use their own apps.
+     * Returns true when the navigation was handled externally.
+     */
+    private boolean handleNavigation(String url) {
+        if (url == null) {
+            return true;
+        }
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+        if (scheme.equals("about") || scheme.equals("data")
+                || scheme.equals("blob") || scheme.equals("javascript")) {
+            return false;
+        }
+        if (!scheme.equals("http") && !scheme.equals("https")) {
+            openExternal(url);
+            return true;
+        }
+        String host = uri.getHost();
+        if (host != null && isPlatformHost(host)) {
+            return false;
+        }
+        openExternal(url);
+        return true;
+    }
+
+    private boolean isPlatformHost(String host) {
+        String platformUrl = getPlatformUrl();
+        if (platformUrl == null) {
+            return false;
+        }
+        String platformHost = Uri.parse(platformUrl).getHost();
+        if (platformHost == null) {
+            return false;
+        }
+        String h = host.toLowerCase();
+        String p = platformHost.toLowerCase();
+        return h.equals(p) || h.endsWith("." + p);
+    }
+
+    private void openExternal(String url) {
+        try {
+            Intent intent;
+            if (url.startsWith("intent:")) {
+                intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "No external app for " + url, e);
+            toast("找不到可開啟此連結的 App");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST && filePathCallback != null) {
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int count = data.getClipData().getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        results[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (setupView.getVisibility() == View.VISIBLE) {
+            confirmExit();
+            return;
+        }
+        if (webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        confirmExit();
+    }
+
+    private void confirmExit() {
+        long now = System.currentTimeMillis();
+        if (now - lastBackPressAt < 2000L) {
+            super.onBackPressed();
+        } else {
+            lastBackPressAt = now;
+            toast("再按一次返回鍵退出");
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
+        // Returned from the "allow install unknown apps" settings page:
+        // continue the pending update automatically once allowed.
+        if (pendingUpdateApkUrl != null && canInstallPackages()) {
+            String url = pendingUpdateApkUrl;
+            pendingUpdateApkUrl = null;
+            downloadAndInstall(url);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.destroy();
+        }
+        super.onDestroy();
+    }
+
+    // --------------------------------------------------------- 更多 / 設定
+
+    private void showMoreMenu() {
+        String[] items = {
+                "手動檢查更新",
+                "網頁熱更新（清快取重載）",
+                "修改平台網址",
+                "回平台首頁",
+                "版本資訊",
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("FB競標 v" + currentVersionName() + " (" + currentVersionCode() + ")")
+                .setItems(items, (dialog, which) -> {
+                    switch (which) {
+                        case 0:
+                            checkForUpdate(true);
+                            break;
+                        case 1:
+                            hotReloadWeb();
+                            break;
+                        case 2:
+                            showChangeUrlDialog();
+                            break;
+                        case 3: {
+                            String url = getPlatformUrl();
+                            if (url == null) {
+                                showSetup(null);
+                            } else {
+                                hideSetup();
+                                webView.loadUrl(url);
+                            }
+                            break;
+                        }
+                        case 4:
+                            showVersionInfo();
+                            break;
+                        default:
+                            break;
+                    }
+                })
+                .show();
+    }
+
+    private void hotReloadWeb() {
+        String url = getPlatformUrl();
+        if (url == null) {
+            showSetup(null);
+            return;
+        }
+        // Clear only the HTTP cache (cookies / login stay), then reload so a
+        // freshly deployed web build is picked up without reinstalling.
+        webView.clearCache(true);
+        hideSetup();
+        webView.loadUrl(url);
+        toast("已清快取，重新載入最新網頁");
+    }
+
+    private void showChangeUrlDialog() {
+        EditText input = new EditText(this);
+        input.setHint("https://…");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        String current = getPlatformUrl();
+        if (current != null) {
+            input.setText(current);
+            input.setSelection(current.length());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("修改平台網址")
+                .setMessage("貼上新的平台網址，儲存後立即載入。")
+                .setView(input)
+                .setPositiveButton("儲存並開啟", (d, w) -> {
+                    String normalized = normalizeUrl(input.getText().toString());
+                    if (normalized == null) {
+                        toast("網址格式不正確，請貼上完整的 https:// 網址");
+                        return;
+                    }
+                    savePlatformUrl(normalized);
+                    hideSetup();
+                    webView.clearCache(true);
+                    webView.loadUrl(normalized);
+                })
+                .setNeutralButton("清除網址", (d, w) -> {
+                    prefs.edit().remove(KEY_PLATFORM_URL).apply();
+                    showSetup(null);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showVersionInfo() {
+        String platformUrl = getPlatformUrl();
+        String message = "App 版本：" + currentVersionName() + " (" + currentVersionCode() + ")\n"
+                + "網頁版本：" + (latestWebBuildVersion != null
+                        ? latestWebBuildVersion : "尚未取得（檢查更新後顯示）") + "\n"
+                + "平台網址：" + (platformUrl != null ? platformUrl : "尚未設定");
+        new AlertDialog.Builder(this)
+                .setTitle("版本資訊")
+                .setMessage(message)
+                .setPositiveButton("確定", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------- 更新
+
+    private void checkForUpdate(boolean manual) {
+        if (updateCheckInFlight) {
+            if (manual) {
+                toast("正在檢查更新…");
+            }
+            return;
+        }
+        updateCheckInFlight = true;
+        if (manual) {
+            toast("正在檢查更新…");
+        }
+        new Thread(() -> {
+            try {
+                JSONObject info = fetchJson(VERSION_JSON_URL);
+                int remoteCode = info.optInt("versionCode", 0);
+                String remoteName = info.optString("versionName", "");
+                String apkUrl = info.optString("apkUrl", "");
+                String changelog = info.optString("changelog", "");
+                boolean force = info.optBoolean("forceUpdate", false);
+                String webBuild = info.optString("webBuildVersion", "");
+                runOnUiThread(() -> {
+                    updateCheckInFlight = false;
+                    if (!webBuild.isEmpty()) {
+                        latestWebBuildVersion = webBuild;
+                    }
+                    if (remoteCode > currentVersionCode() && !apkUrl.isEmpty()) {
+                        showUpdateDialog(remoteName, remoteCode, changelog, apkUrl, force);
+                    } else if (manual) {
+                        toast("已是最新版 v" + currentVersionName());
+                    }
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Update check failed", e);
+                runOnUiThread(() -> {
+                    updateCheckInFlight = false;
+                    if (manual) {
+                        toast("檢查更新失敗，請確認網路後再試");
+                    }
+                });
+            }
+        }, "update-check").start();
+    }
+
+    private void showUpdateDialog(String remoteName, int remoteCode, String changelog,
+                                  String apkUrl, boolean force) {
+        String message = "新版本 v" + remoteName + " (" + remoteCode + ")\n"
+                + "目前版本 v" + currentVersionName() + " (" + currentVersionCode() + ")"
+                + (changelog.isEmpty() ? "" : "\n\n" + changelog);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(force ? "必須更新" : "有新版本可用")
+                .setMessage(message)
+                .setCancelable(!force)
+                .setPositiveButton("立即更新", (d, w) -> startUpdate(apkUrl, force));
+        if (!force) {
+            builder.setNegativeButton("稍後", null);
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setCanceledOnTouchOutside(!force);
+        dialog.show();
+    }
+
+    private void startUpdate(String apkUrl, boolean force) {
+        if (!canInstallPackages()) {
+            pendingUpdateApkUrl = apkUrl;
+            AlertDialog.Builder guide = new AlertDialog.Builder(this)
+                    .setCancelable(!force)
+                    .setTitle("需要允許安裝")
+                    .setMessage("一鍵更新需要先允許這個 App 安裝未知應用程式。"
+                            + "點「前往設定」開啟允許後，回到 App 就會自動繼續下載安裝。")
+                    .setPositiveButton("前往設定", (d, w) -> {
+                        try {
+                            Intent intent = new Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            toast("無法開啟系統設定，請手動到設定中允許安裝未知應用程式");
+                        }
+                    })
+                    ;
+            if (!force) {
+                guide.setNegativeButton("取消", (d, w) -> pendingUpdateApkUrl = null);
+            }
+            guide.show();
+            return;
+        }
+        downloadAndInstall(apkUrl);
+    }
+
+    private boolean canInstallPackages() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return true;
+        }
+        return getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void downloadAndInstall(String apkUrl) {
+        downloadCancelled = false;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(16), dp(24), dp(8));
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setIndeterminate(true);
+        box.addView(bar);
+        TextView percent = new TextView(this);
+        percent.setText("下載中…");
+        percent.setPadding(0, dp(10), 0, 0);
+        box.addView(percent);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("下載更新")
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("取消下載", (d, w) -> downloadCancelled = true)
+                .create();
+        dialog.show();
+
+        new Thread(() -> {
+            File apkFile = null;
+            try {
+                File dir = new File(getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw new IllegalStateException("Cannot create " + dir);
+                }
+                apkFile = new File(dir, "fb-auction.apk");
+
+                HttpURLConnection conn = (HttpURLConnection) new URL(apkUrl).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", "FbAuctionShell/" + currentVersionName());
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    throw new IllegalStateException("HTTP " + status);
+                }
+                long total = conn.getContentLengthLong();
+                long done = 0L;
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(apkFile)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        if (downloadCancelled) {
+                            throw new InterruptedException("cancelled");
+                        }
+                        out.write(buffer, 0, read);
+                        done += read;
+                        final long doneSnapshot = done;
+                        runOnUiThread(() -> {
+                            if (total > 0) {
+                                int pct = (int) (doneSnapshot * 100L / total);
+                                bar.setIndeterminate(false);
+                                bar.setProgress(pct);
+                                percent.setText("下載中… " + pct + "%（"
+                                        + (doneSnapshot / 1024) + " / " + (total / 1024) + " KB）");
+                            } else {
+                                percent.setText("下載中… " + (doneSnapshot / 1024) + " KB");
+                            }
+                        });
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+
+                final File ready = apkFile;
+                runOnUiThread(() -> {
+                    dialog.dismiss();
+                    installApk(ready);
+                });
+            } catch (InterruptedException e) {
+                deleteQuietly(apkFile);
+                runOnUiThread(() -> {
+                    dialog.dismiss();
+                    toast("已取消下載");
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Update download failed", e);
+                deleteQuietly(apkFile);
+                runOnUiThread(() -> {
+                    dialog.dismiss();
+                    toast("下載更新失敗，請確認網路後再試（更多 → 手動檢查更新）");
+                });
+            }
+        }, "update-download").start();
+    }
+
+    private void installApk(File apkFile) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, apkFile);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "Install launch failed", e);
+            toast("無法開啟安裝程式，請稍後再試");
+        }
+    }
+
+    private JSONObject fetchJson(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setInstanceFollowRedirects(true);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("User-Agent", "FbAuctionShell/" + currentVersionName());
+        conn.setRequestProperty("Cache-Control", "no-cache");
+        try {
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("HTTP " + status);
+            }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            return new JSONObject(sb.toString());
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    // ------------------------------------------------------------- helpers
+
+    private String getPlatformUrl() {
+        String url = prefs.getString(KEY_PLATFORM_URL, null);
+        return (url == null || url.trim().isEmpty()) ? null : url.trim();
+    }
+
+    private void savePlatformUrl(String url) {
+        prefs.edit().putString(KEY_PLATFORM_URL, url).apply();
+    }
+
+    /** Returns a normalized http(s) URL, or null when the input is not one. */
+    private String normalizeUrl(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String url = raw.trim();
+        if (url.isEmpty() || url.contains(" ") || url.contains("\n")) {
+            return null;
+        }
+        if (!url.contains("://")) {
+            url = "https://" + url;
+        }
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+        if (!scheme.equals("https") && !scheme.equals("http")) {
+            return null;
+        }
+        String host = uri.getHost();
+        if (host == null || !host.contains(".")) {
+            return null;
+        }
+        return url;
+    }
+
+    private int currentVersionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            // getLongVersionCode() is API 28+; minSdk is 26.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return (int) info.getLongVersionCode();
+            }
+            return info.versionCode;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    private String currentVersionName() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName != null ? info.versionName : "?";
+        } catch (PackageManager.NameNotFoundException e) {
+            return "?";
+        }
+    }
+
+    private void deleteQuietly(File file) {
+        if (file != null && file.exists() && !file.delete()) {
+            Log.w(TAG, "Could not delete " + file);
+        }
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+}

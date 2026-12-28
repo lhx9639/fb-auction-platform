@@ -1,0 +1,16 @@
+# Signing material must never be committed (fixed key lives in GitHub Secrets).
+*.keystore
+*.jks
+keystore.properties
+
+# Android build output
+android-shell/.gradle/
+android-shell/build/
+android-shell/app/build/
+android-shell/local.properties
+*.apk
+*.aab
+
+# Deprecated Capacitor remote app dependencies
+android-app/node_modules/
+node_modules/

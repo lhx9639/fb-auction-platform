@@ -1,0 +1,87 @@
+plugins {
+    id "com.android.application"
+}
+
+import groovy.json.JsonSlurper
+
+// version.json at the repo root is the single source of truth for
+// versionCode / versionName (also read by the installed app at runtime
+// from raw.githubusercontent.com to detect updates).
+def versionFile = rootProject.file("../version.json")
+if (!versionFile.exists()) {
+    throw new GradleException("Missing ${versionFile} — version.json must exist at the repo root.")
+}
+def versionInfo = new JsonSlurper().parse(versionFile)
+def appVersionCode = (versionInfo.versionCode ?: 1) as int
+def appVersionName = (versionInfo.versionName ?: "1.0.0") as String
+
+// Fixed release signing comes only from CI secrets, injected as env vars:
+//   KEYSTORE_PATH / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD
+// There is deliberately NO fallback / temporary signing key: a release
+// build without the fixed keystore fails loudly instead of producing an
+// APK that can never update over a previously installed one.
+def keystorePath = System.getenv("KEYSTORE_PATH")
+def keystorePassword = System.getenv("KEYSTORE_PASSWORD")
+def keyAliasValue = System.getenv("KEY_ALIAS")
+def keyPasswordValue = System.getenv("KEY_PASSWORD")
+def hasSigning = keystorePath && keystorePassword && keyAliasValue && keyPasswordValue
+def wantsRelease = gradle.startParameter.taskNames.any {
+    it.toLowerCase().contains("release")
+}
+if (wantsRelease && !hasSigning) {
+    throw new GradleException(
+        "Release build requires fixed signing secrets. Set GitHub Secrets " +
+        "KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD " +
+        "(see android-shell/scripts/make-keystore.sh), or export " +
+        "KEYSTORE_PATH / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD locally. " +
+        "Refusing to sign with a temporary key.")
+}
+
+android {
+    namespace "com.shin.fbauction"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.shin.fbauction"
+        minSdk 26
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+    }
+
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAliasValue
+                keyPassword keyPasswordValue
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+        debug {
+            // Debug builds keep the standard debug key; they are never
+            // published and must not be installed over the release build.
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // FileProvider only; the shell itself is a single pure-Java Activity.
+    implementation "androidx.core:core:1.13.1"
+}
