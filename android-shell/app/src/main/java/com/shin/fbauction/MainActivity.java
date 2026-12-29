@@ -79,6 +79,12 @@ public class MainActivity extends Activity {
     private static final String KEY_PLATFORM_URL = "platform_url";
     private static final String VERSION_JSON_URL =
             "https://raw.githubusercontent.com/lhx9639/fb-auction-platform/main/version.json";
+    // endpoint.json (repo root) is the auto-redirect source of truth:
+    // when a real platform URL exists (tunnel / Tailscale / public host),
+    // publishing it there redirects every installed shell on next launch
+    // with NO APK update. Empty platformUrl = scenario B (no external URL).
+    private static final String ENDPOINT_JSON_URL =
+            "https://raw.githubusercontent.com/lhx9639/fb-auction-platform/main/endpoint.json";
     private static final String FILE_PROVIDER_AUTHORITY = "com.shin.fbauction.fileprovider";
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
@@ -100,7 +106,10 @@ public class MainActivity extends Activity {
     private View setupView;
     private EditText setupUrlInput;
     private TextView setupError;
-    private View fallbackBar;
+    private View splashView;
+    private View disconnectCard;
+    private TextView disconnectReason;
+    private boolean pageLoadedOnce = false;
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable loadTimeoutRunnable;
     private ProgressBar pageProgress;
@@ -141,10 +150,6 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BG);
 
-        fallbackBar = buildTopBar();
-        fallbackBar.setVisibility(View.GONE);
-        root.addView(fallbackBar);
-
         pageProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pageProgress.setMax(100);
         pageProgress.setVisibility(View.GONE);
@@ -158,6 +163,13 @@ public class MainActivity extends Activity {
         setupView = buildSetupView();
         content.addView(setupView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        disconnectCard = buildDisconnectCard();
+        disconnectCard.setVisibility(View.GONE);
+        content.addView(disconnectCard, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        splashView = buildSplashView();
+        content.addView(splashView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -167,60 +179,21 @@ public class MainActivity extends Activity {
         if (platformUrl != null && isFacebookHost(Uri.parse(platformUrl).getHost())) {
             prefs.edit().remove(KEY_PLATFORM_URL).apply();
             platformUrl = null;
-            showSetup(null);
-            showSetupError(FB_WARNING + "（已清除先前誤存的 FB 連結）");
-        } else if (platformUrl == null && !DEFAULT_PLATFORM_URL.isEmpty()) {
-            savePlatformUrl(DEFAULT_PLATFORM_URL);
-            hideSetup();
-            loadPlatform(DEFAULT_PLATFORM_URL);
-        } else if (platformUrl == null) {
-            showSetup(null);
-        } else {
+        }
+        if (platformUrl != null) {
             hideSetup();
             loadPlatform(platformUrl);
+        } else {
+            // No saved URL: ask endpoint.json before bothering the user.
+            // Splash stays up during the check; empty endpoint (scenario B)
+            // falls through to the setup page with guidance.
+            setupView.setVisibility(View.GONE);
+            webView.setVisibility(View.GONE);
+            resolveEndpointThenSetup();
         }
 
         // Silent update check on every launch.
         checkForUpdate(false);
-    }
-
-    private View buildTopBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(COLOR_SURFACE);
-        bar.setPadding(dp(16), dp(6), dp(8), dp(6));
-
-        TextView title = new TextView(this);
-        title.setText("FB競標");
-        title.setTextColor(COLOR_TEXT);
-        title.setTextSize(17f);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        bar.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button reload = topBarButton("重新整理");
-        reload.setOnClickListener(v -> {
-            if (getPlatformUrl() != null) {
-                webView.reload();
-            }
-        });
-        bar.addView(reload);
-
-        Button more = topBarButton("更多 ⋯");
-        more.setOnClickListener(v -> showMoreMenu());
-        bar.addView(more);
-        return bar;
-    }
-
-    private Button topBarButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextColor(COLOR_GOLD);
-        b.setTextSize(14f);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setAllCaps(false);
-        return b;
     }
 
     private View buildSetupView() {
@@ -295,11 +268,25 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         saveLp.topMargin = dp(12);
         box.addView(save, saveLp);
+        Button update = new Button(this);
+        update.setText("手動檢查更新");
+        update.setAllCaps(false);
+        update.setOnClickListener(v -> checkForUpdate(true));
+        LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        updLp.topMargin = dp(12);
+        box.addView(update, updLp);
+        Button ver = new Button(this);
+        ver.setText("版本資訊");
+        ver.setAllCaps(false);
+        ver.setOnClickListener(v -> showVersionInfo());
+        box.addView(ver, updLp);
         return scroll;
     }
 
     private void showSetup(String prefill) {
-        fallbackBar.setVisibility(View.VISIBLE);
+        hideSplash();
+        disconnectCard.setVisibility(View.GONE);
         setupView.setVisibility(View.VISIBLE);
         webView.setVisibility(View.GONE);
         if (prefill != null) {
@@ -308,7 +295,7 @@ public class MainActivity extends Activity {
     }
 
     private void hideSetup() {
-        fallbackBar.setVisibility(View.GONE);
+        disconnectCard.setVisibility(View.GONE);
         setupView.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
     }
@@ -356,6 +343,9 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
                 cancelLoadTimeout();
+                pageLoadedOnce = true;
+                disconnectCard.setVisibility(View.GONE);
+                hideSplash();
                 injectMoreSection(view);
             }
 
@@ -363,8 +353,7 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request,
                                         WebResourceError error) {
                 if (request.isForMainFrame()) {
-                    fallbackBar.setVisibility(View.VISIBLE);
-                    toast("頁面載入失敗，請確認網路後點「重新整理」或「更多 → 修改平台網址」");
+                    showDisconnectCard("頁面載入失敗（" + error.getDescription() + "）");
                 }
             }
         });
@@ -1162,16 +1151,140 @@ public class MainActivity extends Activity {
     }
     private void loadPlatform(String url) {
         cancelLoadTimeout();
-        loadTimeoutRunnable = () -> {
-            fallbackBar.setVisibility(View.VISIBLE);
-            toast("載入超過 8 秒，可點「重新整理」或「更多 → 修改平台網址」");
-        };
+        loadTimeoutRunnable = () -> showDisconnectCard("載入超過 8 秒，平台可能未連通");
         mainHandler.postDelayed(loadTimeoutRunnable, 8000);
         webView.loadUrl(url);
     }
     private void cancelLoadTimeout() {
         if (loadTimeoutRunnable != null) mainHandler.removeCallbacks(loadTimeoutRunnable);
     }
+    // ------------------------------------------- endpoint / splash / 斷線卡
+
+    /** endpoint.json 自動導流: fetch repo endpoint.json; a non-empty,
+     *  non-Facebook platformUrl that passes the platform-marker check is
+     *  saved and loaded directly. Empty/unreachable = scenario B setup. */
+    private void resolveEndpointThenSetup() {
+        new Thread(() -> {
+            String endpointUrl = null;
+            try {
+                JSONObject info = fetchJson(ENDPOINT_JSON_URL);
+                String raw = info.optString("platformUrl", "").trim();
+                if (!raw.isEmpty()) {
+                    String normalized = normalizeUrl(raw);
+                    if (normalized != null
+                            && !isFacebookHost(Uri.parse(normalized).getHost())
+                            && verifyPlatformUrl(normalized) == null) {
+                        endpointUrl = normalized;
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "endpoint.json check failed", e);
+            }
+            final String resolved = endpointUrl;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (resolved != null) {
+                    savePlatformUrl(resolved);
+                    hideSetup();
+                    loadPlatform(resolved);
+                } else if (!DEFAULT_PLATFORM_URL.isEmpty()) {
+                    savePlatformUrl(DEFAULT_PLATFORM_URL);
+                    hideSetup();
+                    loadPlatform(DEFAULT_PLATFORM_URL);
+                } else {
+                    showSetup(null);
+                }
+            });
+        }, "endpoint-check").start();
+    }
+
+    /** VIP 啟動過場: obsidian + champagne gold, fades out on first load. */
+    private View buildSplashView() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(COLOR_BG);
+        TextView logo = new TextView(this);
+        logo.setText("FB競標");
+        logo.setTextColor(COLOR_GOLD);
+        logo.setTextSize(34f);
+        logo.setTypeface(logo.getTypeface(), android.graphics.Typeface.BOLD);
+        logo.setGravity(Gravity.CENTER);
+        box.addView(logo);
+        TextView sub = new TextView(this);
+        sub.setText("競標智慧平台");
+        sub.setTextColor(COLOR_MUTED);
+        sub.setTextSize(15f);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(8), 0, dp(24));
+        box.addView(sub);
+        ProgressBar spin = new ProgressBar(this);
+        box.addView(spin);
+        return box;
+    }
+
+    private void hideSplash() {
+        if (splashView == null || splashView.getVisibility() != View.VISIBLE) return;
+        splashView.animate().alpha(0f).setDuration(300)
+                .withEndAction(() -> splashView.setVisibility(View.GONE)).start();
+    }
+
+    /** 8 秒斷線卡片: replaces the old native top bar as the only
+     *  fallback UI; normal use is fullscreen + JS Bridge in 更多. */
+    private View buildDisconnectCard() {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setGravity(Gravity.CENTER);
+        outer.setBackgroundColor(COLOR_BG);
+        outer.setPadding(dp(24), dp(24), dp(24), dp(24));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(COLOR_SURFACE);
+        card.setPadding(dp(24), dp(24), dp(24), dp(24));
+        TextView title = new TextView(this);
+        title.setText("平台連不上");
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(20f);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        card.addView(title);
+        disconnectReason = new TextView(this);
+        disconnectReason.setTextColor(COLOR_MUTED);
+        disconnectReason.setTextSize(14f);
+        disconnectReason.setPadding(0, dp(10), 0, dp(16));
+        card.addView(disconnectReason);
+        Button retry = new Button(this);
+        retry.setText("重新整理");
+        retry.setAllCaps(false);
+        retry.setTextColor(Color.BLACK);
+        retry.setBackgroundColor(COLOR_GOLD);
+        retry.setOnClickListener(v -> {
+            disconnectCard.setVisibility(View.GONE);
+            String url = getPlatformUrl();
+            if (url != null) loadPlatform(url); else resolveEndpointThenSetup();
+        });
+        card.addView(retry);
+        Button change = new Button(this);
+        change.setText("修改平台網址");
+        change.setAllCaps(false);
+        change.setOnClickListener(v -> showChangeUrlDialog());
+        card.addView(change);
+        Button update = new Button(this);
+        update.setText("手動檢查更新");
+        update.setAllCaps(false);
+        update.setOnClickListener(v -> checkForUpdate(true));
+        card.addView(update);
+        outer.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return outer;
+    }
+
+    private void showDisconnectCard(String reason) {
+        hideSplash();
+        if (disconnectReason != null) disconnectReason.setText(reason
+                + "\n\n正式平台在 Muse App 內（Library／側邊欄「FB競標智慧平台」）。"
+                + "有固定網址後會經 endpoint.json 自動導流，不需重裝 App。");
+        disconnectCard.setVisibility(View.VISIBLE);
+    }
+
     /** JS bridge used by injected 更多 section. */
     public class ShellBridge {
         @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> checkForUpdate(true)); }

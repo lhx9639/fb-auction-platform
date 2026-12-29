@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/lhx9639/fb-auction-platform/releases/download/apk-latest/fb-auction.apk", "changelog": "v1.0.8：更新防連點、取消輕提示、升版成功提示（同固定簽章）。", "forceUpdate": false, "versionCode": 9, "versionName": "1.0.8", "webBuildVersion": "2026.12.29-1"}
+{"apkUrl": "https://github.com/lhx9639/fb-auction-platform/releases/download/apk-latest/fb-auction.apk", "changelog": "v1.0.9：endpoint.json自動導流、VIP啟動過場、8秒斷線卡片、移除原生頂列全螢幕（同固定簽章）。", "forceUpdate": false, "versionCode": 10, "versionName": "1.0.9", "webBuildVersion": "2026.12.29-1"}
