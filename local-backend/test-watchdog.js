@@ -124,7 +124,8 @@ async function main() {
   // 本機供應 manifest / zip（可變，模擬 GitHub raw + release 資產）
   let manifest = null, zipBuf = null;
   const supply = http.createServer((req, res) => {
-    if (req.url === '/backend-version.json') {
+    if (req.url.startsWith('/backend-version.json')) { // 含 cache-busting ?t=
+      if (!/[?&]t=\d+/.test(req.url)) { res.writeHead(400); return res.end('missing cache-bust'); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(manifest));
     }

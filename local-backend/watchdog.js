@@ -11,7 +11,7 @@
 // 行為：
 //   1. 啟動 current 版本 server.js（env: PORT=8787、USER_DATA_DIR=<base>/user_data），
 //      healthTimeoutMs（預設 15 秒）內 /health 不通或程序退出 → 自動回滾上一版。
-//   2. 每 pollMs（預設 5 分鐘）輪詢遠端 backend-version.json；有新版 →
+//   2. 每 pollMs（預設 60 秒）輪詢遠端 backend-version.json（cache-busting 繞 raw CDN 快取）；有新版 →
 //      下載 zip → sha256 校驗（不符拒絕；"PENDING" 跳過不假裝）→ 解壓到 releases/<new>
 //      → 尾盤鎖檢查 → 切換 current → 重啟 → 健康檢查，失敗回滾。
 //   3. 尾盤鎖：user_data/data.json 有 armed 樓且距結標 <15 分鐘（或結標後 30 分鐘內，
@@ -95,17 +95,22 @@ function copyDirSync(src, dest) {
 }
 
 // ---------- HTTP(S) 下載（跟隨 redirect，GitHub release 需要） ----------
-function requestBuffer(url, redirectsLeft, maxBytes) {
+function cacheBustUrl(url) { // raw.githubusercontent.com CDN 快取約 5 分鐘，加時間戳繞過
+  const u = new URL(url);
+  u.searchParams.set('t', String(Date.now()));
+  return u.toString();
+}
+function requestBuffer(url, redirectsLeft, maxBytes, extraHeaders) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch (e) { return reject(new Error('URL 無效: ' + url)); }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return reject(new Error('只支援 http/https: ' + url));
     const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.get(u, { headers: { 'User-Agent': 'fb-auction-watchdog' } }, (res) => {
+    const req = lib.get(u, { headers: Object.assign({ 'User-Agent': 'fb-auction-watchdog' }, extraHeaders || {}) }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (redirectsLeft <= 0) return reject(new Error('redirect 太多次: ' + url));
-        return resolve(requestBuffer(new URL(res.headers.location, u).toString(), redirectsLeft - 1, maxBytes));
+        return resolve(requestBuffer(new URL(res.headers.location, u).toString(), redirectsLeft - 1, maxBytes, extraHeaders));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode + ': ' + url)); }
       const chunks = []; let total = 0;
@@ -122,7 +127,8 @@ function requestBuffer(url, redirectsLeft, maxBytes) {
   });
 }
 async function fetchJson(url) {
-  const buf = await requestBuffer(url, 5, 1024 * 1024);
+  const buf = await requestBuffer(cacheBustUrl(url), 5, 1024 * 1024,
+    { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' });
   return JSON.parse(buf.toString('utf8'));
 }
 async function downloadToFile(url, dest) {
@@ -231,7 +237,7 @@ function createWatchdog(options) {
   const cfg = {
     port: Number(opts.port || env.PORT || 8787),
     remoteVersionUrl: opts.remoteVersionUrl || env.WATCHDOG_REMOTE_VERSION_URL || DEFAULT_REMOTE_VERSION_URL,
-    pollMs: Number(opts.pollMs ?? env.WATCHDOG_POLL_MS ?? 5 * 60 * 1000),
+    pollMs: Number(opts.pollMs ?? env.WATCHDOG_POLL_MS ?? 60 * 1000),
     healthTimeoutMs: Number(opts.healthTimeoutMs ?? env.WATCHDOG_HEALTH_TIMEOUT_MS ?? 15000),
     flagPollMs: Number(opts.flagPollMs ?? env.WATCHDOG_FLAG_POLL_MS ?? 2000),
     tailLockMs: Number(opts.tailLockMs ?? env.WATCHDOG_TAIL_LOCK_MS ?? 15 * 60 * 1000),
@@ -666,5 +672,5 @@ if (require.main === module) {
 
 module.exports = {
   createWatchdog, compareVersion, isNewer, verifySha256, sha256File,
-  checkTailLock, isArmedLot, findServerDir, extractZip, DEFAULT_REMOTE_VERSION_URL,
+  checkTailLock, isArmedLot, findServerDir, extractZip, cacheBustUrl, DEFAULT_REMOTE_VERSION_URL,
 };

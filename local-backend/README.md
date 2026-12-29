@@ -49,7 +49,7 @@ local-backend/
 1. 啟動 current 版 `server.js`（env `PORT=8787`、`USER_DATA_DIR=<local-backend>/user_data`、
    `BACKEND_VERSION`、`WATCHDOG_MANAGED=1`、`NODE_PATH=<local-backend>/node_modules` 讓 release 共用 playwright-core）。
    15 秒內 `/health` 不通或程序退出 → 自動回滾上一版。
-2. 每 5 分鐘輪詢遠端 `backend-version.json`（啟動後 15 秒也會先查一次）。
+2. 每 60 秒輪詢遠端 `backend-version.json`（啟動後 15 秒也會先查一次；抓取加時間戳 cache-busting 繞 raw CDN 快取）。
    有新版 → 下載 zip → sha256 校驗（不符拒絕並刪 zip）→ 解壓到 `releases/<new>`
    （Windows 用 PowerShell `Expand-Archive`，其他用 `unzip`；zip 結構容錯：
    `server.js` 在根目錄、`local-backend/` 或 `<repo>-main/local-backend/` 都可）
@@ -68,7 +68,7 @@ local-backend/
 | `USER_DATA_DIR` | `<local-backend>/user_data` | 傳給 server 的資料目錄 |
 | `WATCHDOG_BASE_DIR` | watchdog.js 所在目錄 | releases/user_data/current.json 的根 |
 | `WATCHDOG_REMOTE_VERSION_URL` | `https://raw.githubusercontent.com/lhx9639/fb-auction-platform/main/backend-version.json` | 遠端版本檔 |
-| `WATCHDOG_POLL_MS` | `300000`（5 分鐘） | 輪詢間隔 |
+| `WATCHDOG_POLL_MS` | `60000`（60 秒） | 輪詢間隔 |
 | `WATCHDOG_HEALTH_TIMEOUT_MS` | `15000` | 健康檢查時限 |
 | `WATCHDOG_FLAG_POLL_MS` | `2000` | flag 監看間隔 |
 | `WATCHDOG_TAIL_LOCK_MS` | `900000`（15 分鐘） | 尾盤鎖窗口 |
