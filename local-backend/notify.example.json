@@ -1,0 +1,5 @@
+{
+  "_說明": "複製到 user_data/notify.json 填入，勿上傳 repo。只填要用的通道。",
+  "telegram": { "botToken": "向 @BotFather 建立 bot 取得", "chatId": "你的 chat id" },
+  "discord": { "webhookUrl": "https://discord.com/api/webhooks/頻道設定>整合>Webhook" }
+}

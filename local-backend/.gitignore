@@ -7,3 +7,4 @@ watchdog.log
 watchdog.log.1
 current.json
 .watchdog-tmp/
+notify.json

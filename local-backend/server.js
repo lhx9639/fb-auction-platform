@@ -145,7 +145,12 @@ function createPostFromParsed(url,parsed,extra={}){
 function applyBids(post,bids){let updated=0;
   for(const lot of db.lots.filter(l=>l.postId===post.id)){const hit=bids[lot.floor];if(!hit)continue;
     if(hit.price!==(lot.currentPrice??null)||hit.bidder!==lot.highestBidder){
-      if(lot.highestBidder&&db.settings.selfNames.includes(lot.highestBidder)&&!db.settings.selfNames.includes(hit.bidder))lot.outbidAt=new Date().toISOString();
+      const jump=risk.detectJump(lot.currentPrice,hit.price,post.increment);
+      if(jump.breaker&&!lot.circuitBreaker){lot.circuitBreaker=jump.reason;audit('熔斷 '+post.title+' '+lot.floor+'樓 '+jump.reason);
+        push('alert','異常跳價熔斷',post.title+' '+lot.floor+'樓 '+jump.reason);}
+      if(lot.highestBidder&&db.settings.selfNames.includes(lot.highestBidder)&&!db.settings.selfNames.includes(hit.bidder)){
+        lot.outbidAt=new Date().toISOString();
+        if(lot.status==='armed')push('outbid','被超車',post.title+' '+lot.floor+'樓 現價'+hit.price+' 最高'+hit.bidder+' 頂標'+lot.cap);}
       lot.currentPrice=hit.price;lot.highestBidder=hit.bidder;lot.lastBidAt=hit.at&&/\d{4}-/.test(hit.at)?hit.at:new Date().toISOString();
       lot.updatedAt=new Date().toISOString();updated++;}}
   return updated;}
@@ -168,7 +173,9 @@ async function maybeBid(post,lot){
   const lots=db.lots.filter(l=>l.postId===post.id);
   const d=engine.decideBid({post,lot,lots,now:new Date(),selfNames:db.settings.selfNames,protectedNames:db.settings.protectedNames});
   lot.decision=d;
+  if(lot.circuitBreaker)return{action:'blocked',reason:'熔斷中：'+lot.circuitBreaker};
   if(d.action!=='bid')return d;
+  if(risk.alreadySent(lot,d.amount))return{action:'wait',reason:'防重送鎖：同樓同額已送過'};
   const key=lot.id+':'+d.amount;
   if(bidLocks.has(key))return{action:'wait',reason:'冪等鎖：同樓同額已派送'};
   bidLocks.add(key);
@@ -178,7 +185,10 @@ async function maybeBid(post,lot){
     await syncPostNow(post); // 出價前硬檢核：即時重抓
     const d2=engine.decideBid({post,lot,lots:db.lots.filter(l=>l.postId===post.id),now:new Date(),selfNames:db.settings.selfNames,protectedNames:db.settings.protectedNames});
     if(d2.action!=='bid'){audit('出價前檢核取消 '+lot.floor+'樓：'+d2.reason);save();return d2;}
+    if(post.antiSnipe&&post.antiSnipe.mode!=='none')await new Promise(r=>setTimeout(r,risk.followJitterMs()));
+    risk.markSent(lot,d2.amount);save(); // 送出前落持久鎖，防崩潰重送
     const r=await fbConnector.placeBid(post,lot,d2.amount);
+    push('bid','已出價',post.title+' '+lot.floor+'樓 '+d2.amount+'（頂標'+lot.cap+'）');
     lot.currentPrice=d2.amount;lot.highestBidder=db.settings.selfNames[0];lot.updatedAt=new Date().toISOString();
     audit('已出價 '+post.title+' '+lot.floor+'樓 '+d2.amount+' via='+r.via);save();
     return{action:'bid',amount:d2.amount,via:r.via};
@@ -192,8 +202,17 @@ if(require.main===module)setInterval(async()=>{const now=Date.now();
     if(!armed.length&&!lots.some(l=>l.starred))continue;
     const interval=engine.syncIntervalMs(post,lots,new Date());
     const last=post.lastSyncAt?Date.parse(post.lastSyncAt):0;
-    if(now-last>=interval&&fbConnector.status().ready)syncPostNow(post).catch(()=>{});
+    if(now-last>=risk.jitterMs(interval)&&fbConnector.status().ready)syncPostNow(post).catch(()=>{});
     for(const lot of armed)await maybeBid(post,lot);
+    const ec=engine.effectiveClose(post,lots,new Date());
+    if(ec.postClose&&now>Date.parse(ec.postClose)&&armed.length&&!post.resultNotified){
+      post.resultNotified=true;save();
+      const lines=armed.map(l=>l.floor+'樓 '+(db.settings.selfNames.includes(l.highestBidder)?'得標 '+l.currentPrice:'未得標 現價'+l.currentPrice+' 最高'+l.highestBidder)).join('\n');
+      push('result','結標結果',post.title+'\n'+lines);audit('結標推播 '+post.title);}
+    if(armed.length){const st=fbConnector.status();
+      if((st.offline||!st.ready)&&now-(post.offlineNotifiedAt||0)>300000){
+        post.offlineNotifiedAt=now;save();
+        push('alert','連接器離線告警',post.title+' 武裝'+armed.length+'樓，連接器'+(st.blocker||st.lastError||'離線')+'，請手動接手');}}
   }},1000);
 // 背景查價佇列骨架：只分流排隊，不假裝查到價（SNK/Collectr 串接前 status=queued）
 if(require.main===module)setInterval(()=>{for(const lot of db.lots)if(lot.market&&lot.market.status==='queued'&&lot.market.source==='manual')
@@ -202,6 +221,9 @@ if(require.main===module)setInterval(()=>{for(const lot of db.lots)if(lot.market
 // ---------- HTTP ----------
 const fbConnector=require('./fb-connector');
 const engine=require('./engine');
+const risk=require('./risk');
+const {notify}=require('./notify');
+const push=(type,title,body)=>notify(USER_DATA,type,title,body).catch(()=>{});
 const VERSION='0.4.0';
 let seq=Date.now();
 const server=http.createServer(async(req,res)=>{
@@ -246,7 +268,7 @@ const server=http.createServer(async(req,res)=>{
    const post=createPostFromParsed(b.url,parsed,{mainText:b.text||''});
    return send(res,200,{ok:true,post,floors:parsed.lots.length});}
  if(req.method==='POST'&&u.pathname==='/api/lot'){const b=await body(req);const lot=db.lots.find(l=>l.id==b.id);if(!lot)return send(res,404,{error:'lot not found'});
-   ['cap','triggerPrice','currentPrice','highestBidder','status','title','starred','buyNowPrice'].forEach(k=>{if(b[k]!==undefined)lot[k]=b[k]});
+   ['cap','triggerPrice','currentPrice','highestBidder','status','title','starred','buyNowPrice','circuitBreaker'].forEach(k=>{if(b[k]!==undefined)lot[k]=b[k]});
    if(lot.cap!=null){const post=db.posts.find(p=>p.id===lot.postId);
      const nb=engine.nextBid(lot,post?post.increment:100);
      if(lot.cap<nb&&!(lot.currentPrice!=null&&db.settings.selfNames.includes(lot.highestBidder)))

@@ -96,3 +96,9 @@ local-backend/
 - **Dry-Run 預設開**：只記錄將出價不真送出；更多頁可切換真出價。先用 Dry-Run 驗證一場再開真。
 - 資料在 `user_data/`（data.json + fb-profile 登入態），升級不覆蓋；切勿上傳/分享。
 - 開機自啟：雙擊 `install_autostart.bat`。
+
+## 風控 + 推播
+- 異常跳價熔斷：單次跳 >20標且>3倍（或>50標）自動停喊該樓+推播，平台手動清除熔斷才恢復。
+- 防重送鎖：同樓同額送出前落持久鎖，重啟不重送。同步間隔 jitter ±20%、跟喊 0~2 秒隨機。
+- 推播設定：複製 `notify.example.json` 到 `user_data/notify.json` 填 Telegram/Discord（不進 repo）。
+  4類事件：被超車 / 已出價 / 結標結果 / 斷線熔斷告警。
