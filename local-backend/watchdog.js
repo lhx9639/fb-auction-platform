@@ -294,7 +294,9 @@ function createWatchdog(options) {
     ensureDir(userDataDir);
     for (const name of USER_DATA_ENTRIES) {
       const src = path.join(baseDir, name), dest = path.join(userDataDir, name);
-      if (fs.existsSync(src) && !fs.existsSync(dest)) {
+      let destEmpty=false; try{ destEmpty=fs.statSync(dest).isDirectory() && fs.readdirSync(dest).length===0; }catch(e){}
+      if (fs.existsSync(src) && (!fs.existsSync(dest) || destEmpty)) {
+        if(destEmpty){ try{ fs.rmdirSync(dest); }catch(e){} }
         try { fs.renameSync(src, dest); log('遷移 ' + name + ' → user_data/' + name); }
         catch (e) { log('遷移 ' + name + ' 失敗（不覆蓋、不刪除）: ' + e.message); }
       } else if (fs.existsSync(src) && fs.existsSync(dest)) {

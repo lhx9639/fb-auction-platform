@@ -1,13 +1,40 @@
 // FB 連接器（真連接器）— 筆電瀏覽器登入態自動拆樓/同步現價/代標出價
 // 原則：FB 登入由 Shin 本人在開啟的瀏覽器視窗親自操作；本程式不收集、不儲存、不經手密碼。
-// 登入態存在本機 fb-profile/（已 gitignore，勿上傳/勿分享）。
+// 登入態統一存在 user_data/fb-profile/（已 gitignore，勿上傳/勿分享）；舊 fb-profile/ 自動遷移。
 // 依賴選配：playwright-core + 筆電已安裝的 Chrome（channel:'chrome'），核心後端零依賴不受影響。
 // 瀏覽器操作全部走單例 persistent context + 串列佇列：同一時間只開一個頁面做一件事，
 // 避免多個同步/出價同時操作同一登入態互相干擾（同一場競標只准一個執行路徑）。
 const fs = require('fs');
 const path = require('path');
 
-const PROFILE = process.env.FB_PROFILE_DIR || path.join(__dirname, 'fb-profile');
+const PROFILE = process.env.FB_PROFILE_DIR
+  ? path.resolve(process.env.FB_PROFILE_DIR)
+  : path.join(process.env.USER_DATA_DIR ? path.resolve(process.env.USER_DATA_DIR) : path.join(__dirname, 'user_data'), 'fb-profile');
+// 自動遷移：舊版 login 存 <base>/fb-profile，後端讀 user_data/fb-profile。
+// 候選舊路徑：本檔同層 fb-profile、以及 releases/<v> 執行時 base 層 ../../fb-profile。
+function dirNonEmpty(d){ try{ return fs.readdirSync(d).length>0; }catch(e){ return false; } }
+function migrateLegacyProfile(){
+  try{
+    const candidates=[path.join(__dirname,'fb-profile'),path.resolve(__dirname,'..','..','fb-profile')];
+    for(const legacy of candidates){
+      if(path.resolve(legacy)===PROFILE || !dirNonEmpty(legacy)) continue;
+      if(dirNonEmpty(PROFILE)){
+        // 兩邊都有：舊路徑較新（剛登入完）才換，舊的備份不刪；新路徑較新則保留
+        const mt=d=>{let m=0;for(const f of ['','Default','Default/Cookies','Default/Network/Cookies']){try{m=Math.max(m,fs.statSync(path.join(d,f)).mtimeMs)}catch(e){}}return m};
+        if(mt(legacy)<=mt(PROFILE)) continue;
+        const bak=PROFILE+'.bak-'+Date.now();
+        try{ fs.renameSync(PROFILE,bak); console.log('[fb-connector] 舊登入態備份至 '+bak); }catch(e){ continue; }
+      }
+      fs.mkdirSync(path.dirname(PROFILE),{recursive:true});
+      try{ if(fs.existsSync(PROFILE)) fs.rmdirSync(PROFILE); }catch(e){}
+      try{ fs.renameSync(legacy,PROFILE); }
+      catch(e){ fs.cpSync(legacy,PROFILE,{recursive:true}); fs.rmSync(legacy,{recursive:true,force:true}); }
+      console.log('[fb-connector] 登入態已自動遷移 '+legacy+' -> '+PROFILE);
+      break;
+    }
+  }catch(e){ console.log('[fb-connector] 登入態遷移失敗（不刪除舊資料）: '+e.message); }
+}
+migrateLegacyProfile();
 
 // ---------------------------------------------------------------- 狀態
 const state = {
@@ -58,7 +85,7 @@ function profileExists() {
 function loginSteps() {
   return [
     '筆電在 local-backend 執行 npm install（安裝選配依賴 playwright-core）',
-    '雙擊 start-fb-login.bat，瀏覽器開啟後由 Shin 本人登入 FB（程式不經手密碼）',
+    '雙擊 login_fb.bat，瀏覽器開啟後由 Shin 本人登入 FB（程式不經手密碼）',
     '登入完成後關閉瀏覽器視窗，回到平台按「同步現價」',
   ];
 }
@@ -1144,7 +1171,7 @@ function login() {
       await new Promise(resolve => ctx.on('close', resolve));
       clearInterval(timer);
       state.knownBlocker = null;
-      console.log('登入視窗已關閉，登入態存於 fb-profile/（本機專用，勿上傳）。');
+      console.log('登入視窗已關閉，登入態存於 user_data/fb-profile/（本機專用，勿上傳）。');
       return status();
     } catch (e) {
       recordFailure(e);

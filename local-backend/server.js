@@ -1,4 +1,4 @@
-// FB競標智慧平台 本機後端 v0.4.3 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
+// FB競標智慧平台 本機後端 v0.4.4 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
 // 啟動: node server.js  (PORT 預設 8787, 綁 0.0.0.0 供 Tailscale 連入)
 const http=require('http'),fs=require('fs'),path=require('path');
 const PORT=process.env.PORT||8787;
@@ -224,7 +224,7 @@ const engine=require('./engine');
 const risk=require('./risk');
 const {notify}=require('./notify');
 const push=(type,title,body)=>notify(USER_DATA,type,title,body).catch(()=>{});
-const VERSION='0.4.3';
+const VERSION='0.4.4';
 let seq=Date.now();
 const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://x');
