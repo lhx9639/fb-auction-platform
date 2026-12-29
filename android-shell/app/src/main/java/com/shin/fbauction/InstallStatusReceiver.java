@@ -55,9 +55,18 @@ public class InstallStatusReceiver extends BroadcastReceiver {
         }
 
         if (status == PackageInstaller.STATUS_SUCCESS) {
+            MainActivity.updateInFlight = false;
             Toast.makeText(context, "更新安裝成功", Toast.LENGTH_LONG).show();
             return;
         }
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            // User cancelled the system confirmation: light hint only,
+            // no error dialog, and unlock so they can retry.
+            MainActivity.updateInFlight = false;
+            Toast.makeText(context, "已取消更新", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        MainActivity.updateInFlight = false;
 
         String detail = describe(status);
         if (message != null && !message.isEmpty()) {

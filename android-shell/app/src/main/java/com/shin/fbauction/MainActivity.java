@@ -109,6 +109,10 @@ public class MainActivity extends Activity {
     private long lastBackPressAt = 0L;
     private volatile boolean downloadCancelled = false;
     private volatile boolean updateCheckInFlight = false;
+    /** 防連點: true from download start until a terminal install status.
+     *  InstallStatusReceiver clears it on success/abort/failure. */
+    static volatile boolean updateInFlight = false;
+    private static final String KEY_LAST_VERSION_CODE = "last_version_code";
     private String pendingUpdateApkUrl = null;
     private Toast currentToast = null;
     private static volatile MainActivity foreground;
@@ -123,6 +127,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         foreground = this;
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int lastCode = prefs.getInt(KEY_LAST_VERSION_CODE, 0);
+        if (lastCode > 0 && lastCode < currentVersionCode()) {
+            mainHandler.post(() -> toast("已更新至 v" + currentVersionName()));
+        }
+        prefs.edit().putInt(KEY_LAST_VERSION_CODE, currentVersionCode()).apply();
 
         Window window = getWindow();
         window.setStatusBarColor(COLOR_BG);
@@ -732,6 +741,7 @@ public class MainActivity extends Activity {
     }
 
     private void startUpdate(String apkUrl, boolean force) {
+        if (updateInFlight) { toast("更新進行中，請勿重複點擊"); return; }
         if (!canInstallPackages()) {
             pendingUpdateApkUrl = apkUrl;
             AlertDialog.Builder guide = new AlertDialog.Builder(this)
@@ -767,6 +777,8 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAndInstall(String apkUrl) {
+        if (updateInFlight) { toast("更新進行中，請勿重複點擊"); return; }
+        updateInFlight = true;
         downloadCancelled = false;
 
         LinearLayout box = new LinearLayout(this);
@@ -861,13 +873,15 @@ public class MainActivity extends Activity {
             } catch (InterruptedException e) {
                 deleteQuietly(apkFile);
                 runOnUiThread(() -> {
+                    updateInFlight = false;
                     dialog.dismiss();
-                    toast("已取消下載");
+                    toast("已取消更新");
                 });
             } catch (Exception e) {
                 Log.w(TAG, "Update download failed", e);
                 deleteQuietly(apkFile);
                 runOnUiThread(() -> {
+                    updateInFlight = false;
                     dialog.dismiss();
                     showUpdateError("下載", "下載更新失敗，請確認網路後再試"
                             + "（更多 → 手動檢查更新）。\n\n原始錯誤：" + e);
@@ -904,12 +918,13 @@ public class MainActivity extends Activity {
                                             + "\n\n原始錯誤：" + e);
                         }
                     })
-                    .setNegativeButton("取消", null)
+                    .setNegativeButton("取消", (d, w) -> updateInFlight = false)
                     .show();
             return;
         }
         String problem = verifyUpdateApk(apkFile);
         if (problem != null) {
+            updateInFlight = false;
             new AlertDialog.Builder(this)
                     .setTitle("更新包驗證失敗，未安裝")
                     .setMessage(problem)
@@ -987,6 +1002,7 @@ public class MainActivity extends Activity {
                 if (sessionId >= 0) {
                     try { installer.abandonSession(sessionId); } catch (Exception ignored) {}
                 }
+                updateInFlight = false;
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("安裝失敗")
                         .setMessage("無法建立安裝工作階段。\n\n原始錯誤：" + e)
