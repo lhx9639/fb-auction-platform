@@ -17,9 +17,10 @@ nav button{flex:1;background:none;color:#8B92A5;padding:14px 0}nav button.on{col
 let tab='home',S={lots:[],posts:[],giveaways:[]};
 const tabs=[['home','首頁'],['armed','待代標'],['push','推文'],['more','更多']];
 async function load(){try{S=await(await fetch('/api/status')).json();document.getElementById('st').textContent='本機後端已連線 · '+new Date().toLocaleTimeString()}catch(e){document.getElementById('st').textContent='後端未連線'}render()}
-function lotCard(l){return `<div class="card"><b>${l.floor}樓</b> ${l.title}<div class="grid" style="margin-top:10px">
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function lotCard(l){return `<div class="card"><b>${l.floor}樓</b> ${esc(l.title)}${l.description?`<div class="muted" style="white-space:pre-line;margin-top:4px">${esc(l.description)}</div>`:''}<div class="grid" style="margin-top:10px">
 <div><div class="muted">現價</div><b class="num">${l.currentPrice??'—'}</b></div>
-<div><div class="muted">最高者</div><b>${l.highestBidder??'待核對'}</b></div>
+<div><div class="muted">最高者</div><b>${esc(l.highestBidder??'待核對')}</b></div>
 <div><div class="muted">頂標</div><b class="num gold">${l.cap??'未設'}</b></div></div>
 <div style="margin-top:10px;display:flex;gap:8px"><input id="cap${l.id}" type="number" placeholder="頂標" value="${l.cap??''}">
 <button onclick="setCap(${l.id})">武裝</button></div></div>`}
@@ -29,9 +30,9 @@ async function split(){const url=document.getElementById('url').value,text=docum
  alert(r.ok?('拆出 '+r.floors+' 樓'):(r.error||'失敗'));load()}
 function render(){document.getElementById('nav').innerHTML=tabs.map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('');
  const v=document.getElementById('view');
- if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上內文，一行一樓"></textarea><button onclick="split()">送拆標</button></div>`+(S.lots.map(lotCard).join('')||'<div class="card muted">尚無樓層</div>');
+ if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上完整內文（只認 1. 2. 3. 編號樓層）"></textarea><button onclick="split()">送拆標</button></div>`+(S.posts.map(p=>`<div class="card"><b>${esc(p.title)}</b><div class="muted" style="margin-top:4px">結標 ${p.closeAt?new Date(p.closeAt).toLocaleString():'未解析'} · 增額 ${p.increment??'—'}${p.extensionMinutes!=null?' · 延時 '+p.extensionMinutes+'分':''}</div>${p.info?`<details style="margin-top:6px"><summary class="muted">主文/規則</summary><div class="muted" style="white-space:pre-line;margin-top:4px">${esc(p.info)}</div></details>`:''}</div>`).join(''))+(S.lots.map(lotCard).join('')||'<div class="card muted">尚無樓層</div>');
  if(tab==='armed')v.innerHTML=S.lots.filter(l=>l.status==='armed').map(lotCard).join('')||'<div class="card muted">尚無待代標（設頂標即武裝）</div>';
  if(tab==='push')v.innerHTML=S.giveaways.map(g=>`<div class="card">${g.title}<div class="muted">${g.url}</div></div>`).join('')||'<div class="card muted">尚無推文抽獎</div>';
- if(tab==='more')v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.1 · 同步/代標執行器尚未串接，現價手動更新<br>APK 更新與版本資訊在 App 設定</div></div>`;}
+ if(tab==='more')v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.2 · 同步/代標執行器尚未串接，現價手動更新<br>APK 更新與版本資訊在 App 設定</div></div>`;}
 load();setInterval(load,30000);
 </script></body></html>
