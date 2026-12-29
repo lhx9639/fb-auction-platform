@@ -245,6 +245,10 @@ function createWatchdog(options) {
     restartDelayMs: Number(opts.restartDelayMs ?? 2000),
     stopTimeoutMs: Number(opts.stopTimeoutMs ?? 3000),
     // 可注入（測試用）：fetchVersion() / downloadZip(url,dest) / extractZip(zip,dest,log) / now()
+    // watchdog 自我更新：升級成功後若新版 watchdog.js 與正在跑的不同，
+    // 覆蓋 base/watchdog.js 並重啟自己（僅 main 啟動時啟用，測試可注入 restartSelf）
+    selfUpdate: opts.selfUpdate ?? false,
+    restartSelf: opts.restartSelf || null,
     fetchVersion: opts.fetchVersion || null,
     downloadZip: opts.downloadZip || null,
     extractZip: opts.extractZip || null,
@@ -421,10 +425,19 @@ function createWatchdog(options) {
     child._intentionalStop = true;
     return new Promise((resolve) => {
       let done = false;
-      const finish = () => { if (!done) { done = true; resolve(); } };
+      let killTimer = null;
+      let finishTimer = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        // 清除強制結束計時器，避免程序已正常退出後計時器誤觸 kill/log
+        if (killTimer) clearTimeout(killTimer);
+        if (finishTimer) clearTimeout(finishTimer);
+        resolve();
+      };
       child.once('exit', finish);
       try { child.kill('SIGTERM'); } catch (e) {}
-      setTimeout(() => {
+      killTimer = setTimeout(() => {
         if (child.exitCode === null) {
           log('server 未在 ' + cfg.stopTimeoutMs + 'ms 內退出，強制結束');
           if (process.platform === 'win32') {
@@ -432,7 +445,7 @@ function createWatchdog(options) {
           }
           try { child.kill('SIGKILL'); } catch (e) {}
         }
-        setTimeout(finish, 500);
+        finishTimer = setTimeout(finish, 500);
       }, cfg.stopTimeoutMs);
     });
   }
@@ -601,7 +614,8 @@ function createWatchdog(options) {
       state.healthy = true;
       state.crashTimes = [];
       log('升級成功：v' + old.version + ' → v' + remote.version + '，健康檢查通過');
-      return { status: 'upgraded', from: old.version, version: remote.version };
+      const selfUpdated = await maybeSelfUpdate(remote.version);
+      return { status: 'upgraded', from: old.version, version: remote.version, selfUpdated };
     }
     log('新版 v' + remote.version + ' 健康檢查失敗（' + cfg.healthTimeoutMs + 'ms），自動回滾 v' + old.version);
     await stopChild();
@@ -616,6 +630,41 @@ function createWatchdog(options) {
     const backOk = await startCurrentWithRollback('升級失敗回滾');
     log(backOk ? '回滾完成，v' + old.version + ' 已恢復運行' : '回滾後 v' + old.version + ' 仍無法啟動，請看 watchdog.log 上方錯誤');
     return { status: 'rolled-back', from: old.version, version: remote.version, rollbackHealthy: backOk };
+  }
+
+  // ----- watchdog 自我更新 -----
+  // 新版 release 內的 watchdog.js 若與 base 正在跑的不同：先寫 .new 再 rename
+  // 覆蓋（Windows 上直接覆蓋執行中檔案可能失敗，rename 較穩），然後重啟自己。
+  // 重啟後 hash 相同，不會無限迴圈。失敗只 log，不影響已升級成功的 server。
+  async function maybeSelfUpdate(version) {
+    if (!cfg.selfUpdate) return false;
+    try {
+      const src = path.join(releasesDir, version, 'watchdog.js');
+      const dest = path.join(baseDir, 'watchdog.js');
+      if (!fs.existsSync(src) || !fs.existsSync(dest)) return false;
+      const [srcHash, destHash] = await Promise.all([sha256File(src), sha256File(dest)]);
+      if (srcHash === destHash) return false;
+      const tmp = dest + '.new';
+      fs.copyFileSync(src, tmp);
+      fs.renameSync(tmp, dest);
+      log('watchdog 自我更新：v' + version + ' 的 watchdog.js 已覆蓋，準備重啟 watchdog');
+      if (cfg.restartSelf) { await cfg.restartSelf(); return true; }
+      // 預設：spawn 新 watchdog（detached）→ 停 server → 自己退出，新程序接手
+      const child = spawn(process.execPath, [dest], {
+        cwd: baseDir, detached: true, stdio: 'ignore',
+        env: Object.assign({}, env, { WATCHDOG_SELF_RESTARTED: '1' }),
+      });
+      child.unref();
+      state.stopping = true;
+      for (const t of state.timers) { clearInterval(t); clearTimeout(t); }
+      await stopChild();
+      log('watchdog 自我更新完成，新程序 pid=' + child.pid + '，舊程序退出');
+      process.exit(0);
+    } catch (e) {
+      log('watchdog 自我更新失敗（server 已升級成功，不受影響）: ' + e.message);
+      return false;
+    }
+    return true;
   }
 
   // ----- flag 監看 -----
@@ -663,7 +712,7 @@ function createWatchdog(options) {
 }
 
 if (require.main === module) {
-  const wd = createWatchdog();
+  const wd = createWatchdog({ selfUpdate: true });
   const shutdown = async (sig) => { wd.log('收到 ' + sig + '，關閉中…'); await wd.stop(); process.exit(0); };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));

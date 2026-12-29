@@ -485,10 +485,20 @@ async function launchContext(headless) {
   if (!pw) throw makeBlocker('尚未安裝 playwright-core，請先在 local-backend 執行 npm install');
   const baseOpts = {
     headless,
-    viewport: { width: 1280, height: 900 },
+    // 有頭登入：viewport:null + 最大化，避免 reCAPTCHA iframe 裁切/點擊座標錯位；
+    // 無頭同步維持固定 viewport 保證 DOM 佈局穩定。
+    viewport: headless ? { width: 1280, height: 900 } : null,
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
-    args: ['--disable-blink-features=AutomationControlled', '--no-first-run', '--disable-dev-shm-usage'],
+    // 移除自動化特徵：不加 no-sandbox 旗標（Windows 會跳「不受支援的命令列標籤」
+    // 且被 Meta 風控），ignore --enable-automation 避免 navigator.webdriver 暴露。
+    ignoreDefaultArgs: ['--enable-automation'],
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      '--no-first-run',
+      '--disable-dev-shm-usage',
+      ...(headless ? [] : ['--start-maximized']),
+    ],
   };
   const attempts = [];
   if (process.env.FB_CHROME_PATH || process.env.CHROME_PATH) {
