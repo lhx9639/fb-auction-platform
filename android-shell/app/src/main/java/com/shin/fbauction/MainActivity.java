@@ -94,10 +94,11 @@ public class MainActivity extends Activity {
     private static final int COLOR_TEXT = Color.parseColor("#F2F3F5");
     private static final int COLOR_MUTED = Color.parseColor("#9AA0AE");
     private static final int COLOR_RED = Color.parseColor("#FF6B6B");
-    // No fixed public platform URL exists yet (Space public link blocked,
-    // backend runs in Muse runtime). When one exists, set it here and
-    // first launch goes straight to the platform.
-    private static final String DEFAULT_PLATFORM_URL = "";
+    // Built-in fallback: Shin's laptop local backend on the Tailscale
+    // private network. endpoint.json (repo root) can override this
+    // without an APK update; cleartext is allowed only to this IP via
+    // res/xml/network_security_config.xml.
+    private static final String DEFAULT_PLATFORM_URL = "http://100.80.141.119:8787";
     private static final String FB_WARNING =
             "這是 FB 貼文連結，不是代標平台網址！請先進入平台首頁再貼連結拆標";
 
@@ -178,19 +179,14 @@ public class MainActivity extends Activity {
         String platformUrl = getPlatformUrl();
         if (platformUrl != null && isFacebookHost(Uri.parse(platformUrl).getHost())) {
             prefs.edit().remove(KEY_PLATFORM_URL).apply();
-            platformUrl = null;
         }
-        if (platformUrl != null) {
-            hideSetup();
-            loadPlatform(platformUrl);
-        } else {
-            // No saved URL: ask endpoint.json before bothering the user.
-            // Splash stays up during the check; empty endpoint (scenario B)
-            // falls through to the setup page with guidance.
-            setupView.setVisibility(View.GONE);
-            webView.setVisibility(View.GONE);
-            resolveEndpointThenSetup();
-        }
+        // endpoint.json wins over any saved URL so the platform address
+        // can move (new Tailscale IP / tunnel) without an APK update.
+        // Splash stays up during the check; on failure we fall back to
+        // the saved URL, then the built-in Tailscale default.
+        setupView.setVisibility(View.GONE);
+        webView.setVisibility(View.GONE);
+        resolveEndpointThenSetup();
 
         // Silent update check on every launch.
         checkForUpdate(false);
@@ -212,18 +208,17 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("平台目前沒有公開的固定網址，正式 VIP 主平台在 Muse App 內"
-                + "（Library／側邊欄「FB競標智慧平台」），請先在那裡使用。"
-                + "這個 App 不寫死猜測網址，未設定平台網址前不能拆標、也不會放行。"
-                + "之後有固定網址時貼上即可，儲存前會驗證是不是平台；"
-                + "FB 貼文連結會被擋下。");
+        hint.setText("平台跑在你的筆電上（Tailscale 私網 http://100.80.141.119:8787）。"
+                + "正常情況開 App 會自動直達，不用貼網址；會看到這頁代表筆電後端沒啟動"
+                + "或手機／筆電 Tailscale 沒連上。先啟動筆電後端再重開 App，"
+                + "或在下方貼上平台網址（儲存前會驗證，FB 貼文連結會被擋下）。");
         hint.setTextColor(COLOR_MUTED);
         hint.setTextSize(14f);
         hint.setPadding(0, dp(12), 0, dp(20));
         box.addView(hint);
 
         setupUrlInput = new EditText(this);
-        setupUrlInput.setHint("https://…（長按可貼上）");
+        setupUrlInput.setHint("http://100.80.141.119:8787（長按可貼上）");
         setupUrlInput.setHintTextColor(COLOR_MUTED);
         setupUrlInput.setTextColor(COLOR_TEXT);
         setupUrlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -1111,7 +1106,7 @@ public class MainActivity extends Activity {
     /** Guard + verify platform marker before saving; never save FB links. */
     private void validateAndSave(String raw, boolean fromSetup) {
         String normalized = normalizeUrl(raw);
-        if (normalized == null) { showSetupError("網址格式不正確，請貼上完整的 https:// 網址"); return; }
+        if (normalized == null) { showSetupError("網址格式不正確，請貼上完整網址（例 http://100.80.141.119:8787）"); return; }
         if (isFacebookHost(Uri.parse(normalized).getHost())) { showSetupError(FB_WARNING); return; }
         toast("驗證平台網址中…");
         new Thread(() -> {
@@ -1187,12 +1182,16 @@ public class MainActivity extends Activity {
                     savePlatformUrl(resolved);
                     hideSetup();
                     loadPlatform(resolved);
-                } else if (!DEFAULT_PLATFORM_URL.isEmpty()) {
-                    savePlatformUrl(DEFAULT_PLATFORM_URL);
-                    hideSetup();
-                    loadPlatform(DEFAULT_PLATFORM_URL);
                 } else {
-                    showSetup(null);
+                    String saved = getPlatformUrl();
+                    String target = saved != null ? saved : DEFAULT_PLATFORM_URL;
+                    if (target != null && !target.isEmpty()) {
+                        savePlatformUrl(target);
+                        hideSetup();
+                        loadPlatform(target);
+                    } else {
+                        showSetup(null);
+                    }
                 }
             });
         }, "endpoint-check").start();
@@ -1280,8 +1279,9 @@ public class MainActivity extends Activity {
     private void showDisconnectCard(String reason) {
         hideSplash();
         if (disconnectReason != null) disconnectReason.setText(reason
-                + "\n\n正式平台在 Muse App 內（Library／側邊欄「FB競標智慧平台」）。"
-                + "有固定網址後會經 endpoint.json 自動導流，不需重裝 App。");
+                + "\n\n平台在筆電上（http://100.80.141.119:8787）：請確認筆電已開機、"
+                + "後端已啟動（雙擊 start-windows.bat），且手機與筆電 Tailscale 都已連線，"
+                + "再按重新整理。");
         disconnectCard.setVisibility(View.VISIBLE);
     }
 

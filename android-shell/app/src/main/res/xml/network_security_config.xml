@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext (http) is permitted ONLY to Shin's laptop on the Tailscale
+     private network (100.80.141.119, local-backend port 8787) and to
+     loopback for local testing. Every other host must use HTTPS.
+     Note: when this config is present Android ignores
+     android:usesCleartextTraffic in the manifest. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.80.141.119</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

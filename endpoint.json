@@ -1,1 +1,1 @@
-{"platformUrl": "", "note": "情境B：平台後端在 Muse Space runtime，無外部固定網址。日後有 Tunnel/Tailscale/公開網址時填入 platformUrl（https），已安裝的 APK 下次啟動會自動導流，不需更新 App。禁止填 facebook.com 連結。", "updatedAt": "2026-12-29"}
+{"note":"Tailscale 私網：Shin 筆電本機後端（local-backend，port 8787）。手機與筆電需同 Tailscale 帳號連線、筆電後端需啟動，APK 啟動自動導流直達。禁止填 facebook.com 連結。","platformUrl":"http://100.80.141.119:8787","updatedAt":"2026-12-29"}
