@@ -45,3 +45,28 @@ assert.strictEqual(parsePost(many).lots.length,13,'補充行不可成樓');
 // 無編號樓層 -> 0樓（API 回400，不建假樓）
 assert.strictEqual(parsePost('競標文\n隨便一行\n又一行').lots.length,0);
 console.log('PASS 拆標13樓 增額20 結標'+r.closeAt+' 主文資訊'+r.info.split('\n').length+'行');
+
+// Gemini 糾偏：emoji 編號 / 第X組 / 子說明行合併 / 規則欄位萃取 / 正序
+const emoji=`老卡競標
+結標時間：12/29（二）21:30結標，延時5分鐘
+起標金額：0元
+出價增額：每標100元
+交易方式：匯款後郵寄，運費60元
+1️⃣ 大月耿鬼
+• 版本：1999 舊背
+• 亮點：全圖閃
+2️⃣ 澀谷皮卡丘
+• 版本：2019
+3樓 1998 伊馬克尼的壞主意
+第4組 黑白球尼多蘭+尼多朗
+1️⃣0️⃣ 小霞的毒刺水母
+1️⃣1️⃣ 瑪力露`;
+const e=parsePost(emoji);
+assert.deepStrictEqual(e.lots.map(l=>l.floor),[1,2,3,4,10,11],'emoji/第X組編號應拆6樓正序，實得'+e.lots.map(l=>l.floor));
+assert.ok(e.lots[0].description.includes('版本')&&e.lots[0].description.includes('亮點'),'• 子行應併入1樓說明');
+assert.ok(!e.lots.some(l=>/結標|起標|增額|交易方式/.test(l.title)),'規則欄位不可成樓');
+assert.strictEqual(e.rules.increment,100);assert.strictEqual(e.rules.startPrice,0);
+assert.strictEqual(e.rules.extensionMinutes,5);
+assert.ok(e.rules.lines.some(l=>l.includes('交易方式')),'交易方式應萃取進規則列');
+assert.ok(e.closeAt.includes('T21:30'));
+console.log('PASS emoji編號6樓正序 子行合併 規則欄位萃取');

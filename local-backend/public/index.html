@@ -5,7 +5,10 @@ header{padding:18px 16px 8px}h1{font-size:20px;margin:0}.gold{color:#E2B95F}.sub
 .card{background:#13161D;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:14px;margin:12px 16px}
 .num{font-variant-numeric:tabular-nums}.muted{color:#8B92A5;font-size:12px}
 input,textarea{width:100%;background:#0A0B0E;color:#EDEEF2;border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:10px;margin:6px 0}
-button{background:#E2B95F;color:#111;border:0;border-radius:10px;padding:10px 14px;font-weight:700}
+button{background:#E2B95F;color:#111;border:0;border-radius:10px;padding:10px 14px;font-weight:700;white-space:nowrap;flex:none}
+.armrow{display:flex;gap:8px;align-items:center}.armrow input{flex:1;min-width:0}
+.chip{display:inline-block;border:1px solid rgba(226,185,95,.4);color:#E2B95F;border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0;white-space:nowrap}
+.ghost{background:none;border:1px solid rgba(255,255,255,.2);color:#EDEEF2}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(19,22,29,.85);backdrop-filter:blur(18px);border-top:1px solid rgba(255,255,255,.1)}
 nav button{flex:1;background:none;color:#8B92A5;padding:14px 0}nav button.on{color:#E2B95F}
 .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.grid b{font-size:17px}
@@ -22,17 +25,26 @@ function lotCard(l){return `<div class="card"><b>${l.floor}樓</b> ${esc(l.title
 <div><div class="muted">現價</div><b class="num">${l.currentPrice??'—'}</b></div>
 <div><div class="muted">最高者</div><b>${esc(l.highestBidder??'待核對')}</b></div>
 <div><div class="muted">頂標</div><b class="num gold">${l.cap??'未設'}</b></div></div>
-<div style="margin-top:10px;display:flex;gap:8px"><input id="cap${l.id}" type="number" placeholder="頂標" value="${l.cap??''}">
+<div class="armrow" style="margin-top:10px"><input id="cap${l.id}" type="number" placeholder="頂標" value="${l.cap??''}">
 <button onclick="setCap(${l.id})">武裝</button></div></div>`}
 async function setCap(id){const v=document.getElementById('cap'+id).value;await fetch('/api/lot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,cap:v?+v:null,status:v?'armed':'watch'})});load()}
 async function split(){const url=document.getElementById('url').value,text=document.getElementById('text').value;
  const r=await(await fetch('/api/split',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,text})})).json();
  alert(r.ok?('拆出 '+r.floors+' 樓'):(r.error||'失敗'));load()}
+async function fbSync(postId){const r=await(await fetch('/api/fb/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId})})).json();
+ alert(r.ok?('同步完成：更新 '+r.updated+' 樓（留言 '+r.comments+' 則）'):((r.reason||'同步失敗')+(r.steps?'\n'+r.steps.join('\n'):'')));load()}
+function ruleBar(p){const r=p.rules||{};const chips=[];
+ if(p.closeAt)chips.push('結標 '+new Date(p.closeAt).toLocaleString());
+ if(p.increment!=null)chips.push('增額 '+p.increment);
+ if(r.startPrice!=null)chips.push('起標 '+r.startPrice);
+ if(p.extensionMinutes!=null)chips.push(p.extensionMinutes?'延時 '+p.extensionMinutes+'分':'準時結標');
+ return chips.map(c=>`<span class="chip num">${esc(c)}</span>`).join('')}
 function render(){document.getElementById('nav').innerHTML=tabs.map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('');
  const v=document.getElementById('view');
- if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上完整內文（只認 1. 2. 3. 編號樓層）"></textarea><button onclick="split()">送拆標</button></div>`+(S.posts.map(p=>`<div class="card"><b>${esc(p.title)}</b><div class="muted" style="margin-top:4px">結標 ${p.closeAt?new Date(p.closeAt).toLocaleString():'未解析'} · 增額 ${p.increment??'—'}${p.extensionMinutes!=null?' · 延時 '+p.extensionMinutes+'分':''}</div>${p.info?`<details style="margin-top:6px"><summary class="muted">主文/規則</summary><div class="muted" style="white-space:pre-line;margin-top:4px">${esc(p.info)}</div></details>`:''}</div>`).join(''))+(S.lots.map(lotCard).join('')||'<div class="card muted">尚無樓層</div>');
- if(tab==='armed')v.innerHTML=S.lots.filter(l=>l.status==='armed').map(lotCard).join('')||'<div class="card muted">尚無待代標（設頂標即武裝）</div>';
+ if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上完整內文（認 1. / 1️⃣ / 第1組 編號樓層；FB 連接器就緒後可自動同步現價）"></textarea><button onclick="split()">送拆標</button></div>`+(S.posts.map(p=>`<div class="card"><b>${esc(p.title)}</b><div style="margin-top:6px">${ruleBar(p)}</div>${p.info?`<details style="margin-top:6px"><summary class="muted">主文/規則</summary><div class="muted" style="white-space:pre-line;margin-top:4px">${esc(p.info)}</div></details>`:''}<div style="margin-top:10px"><button class="ghost" onclick="fbSync(${p.id})">同步現價</button></div></div>`+S.lots.filter(l=>l.postId===p.id).sort((a,b)=>a.floor-b.floor).map(lotCard).join('')).join('')||'<div class="card muted">尚無樓層</div>');
+ if(tab==='armed')v.innerHTML=S.lots.filter(l=>l.status==='armed').sort((a,b)=>a.floor-b.floor).map(lotCard).join('')||'<div class="card muted">尚無待代標（設頂標即武裝）</div>';
  if(tab==='push')v.innerHTML=S.giveaways.map(g=>`<div class="card">${g.title}<div class="muted">${g.url}</div></div>`).join('')||'<div class="card muted">尚無推文抽獎</div>';
- if(tab==='more')v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.2 · 同步/代標執行器尚未串接，現價手動更新<br>APK 更新與版本資訊在 App 設定</div></div>`;}
+ if(tab==='more'){v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.3 · FB 連接器骨架已就緒（筆電登入後同步現價）<br>T-6 代標執行器/巡查/查價尚未串接，不冒充完成<br>APK 更新與版本資訊在 App 設定</div><div class="muted" id="fbst" style="margin-top:8px">FB 連接器狀態讀取中…</div></div>`;
+  fetch('/api/fb/status').then(r=>r.json()).then(s=>{const el=document.getElementById('fbst');if(el)el.textContent=s.ready?'FB 連接器：已就緒，可同步現價':'FB 連接器未就緒：'+s.blocker+'（'+s.steps.join('；')+'）'}).catch(()=>{});}}
 load();setInterval(load,30000);
 </script></body></html>
