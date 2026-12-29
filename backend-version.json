@@ -1,8 +1,8 @@
 {
-  "changelog": "登入態路徑統一user_data/fb-profile+舊fb-profile自動遷移",
+  "changelog": "登入判定放寬(c_user信任/非登入頁放行)+profile多候選選最新Cookies+診斷API",
   "minNode": "18.0.0",
-  "sha256": "b2d23ae5bea9e60da47a1393408e57906fe0d0e172a782c951b4f33d0860c724",
-  "version": "0.4.4",
-  "versionCode": 6,
-  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/8cc897fad5eba385e509a9f277176903ad302dfd.zip"
+  "sha256": "a44f387535a7377198d98e08fbcc83e1266e8ad9ff53f7cb869884ac39b95f66",
+  "version": "0.4.5",
+  "versionCode": 7,
+  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/a4d3dd250a275f59d0a6a04db07a003c2d6b18f6.zip"
 }
