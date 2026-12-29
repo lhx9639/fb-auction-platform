@@ -7,9 +7,32 @@
 const fs = require('fs');
 const path = require('path');
 
-const PROFILE = process.env.FB_PROFILE_DIR
-  ? path.resolve(process.env.FB_PROFILE_DIR)
-  : path.join(process.env.USER_DATA_DIR ? path.resolve(process.env.USER_DATA_DIR) : path.join(__dirname, 'user_data'), 'fb-profile');
+function cookieFilesIn(d){const out=[];for(const rel of ['Default/Network/Cookies','Default/Cookies','Network/Cookies','Cookies']){try{const st=fs.statSync(path.join(d,rel));if(st.size>0)out.push({rel,size:st.size,mtimeMs:st.mtimeMs})}catch(e){}}return out}
+function profileCandidates(){
+  const list=[];
+  const add=d=>{if(d){const r=path.resolve(d);if(!list.includes(r))list.push(r)}};
+  add(process.env.FB_PROFILE_DIR);
+  if(process.env.USER_DATA_DIR)add(path.join(path.resolve(process.env.USER_DATA_DIR),'fb-profile'));
+  add(path.join(__dirname,'user_data','fb-profile'));
+  add(path.resolve(__dirname,'..','user_data','fb-profile'));
+  add(path.resolve(__dirname,'..','..','user_data','fb-profile'));
+  add(path.join(__dirname,'fb-profile'));
+  add(path.resolve(__dirname,'..','..','fb-profile'));
+  return list;
+}
+// 選「真的有 Cookies 且最新」的 profile，避免 login 與 watchdog 在不同資料夾各存一份時讀到空的那份
+function resolveProfile(){
+  const cands=profileCandidates();
+  let best=null;
+  for(const d of cands){const cf=cookieFilesIn(d);if(!cf.length)continue;const mt=Math.max(...cf.map(x=>x.mtimeMs));if(!best||mt>best.mt)best={dir:d,mt}}
+  return best?best.dir:cands[0];
+}
+const PROFILE = resolveProfile();
+function profileDiag(){
+  return {profileDir:PROFILE,exists:(()=>{try{return fs.readdirSync(PROFILE).length>0}catch(e){return false}})(),
+    cookies:cookieFilesIn(PROFILE),
+    candidates:profileCandidates().map(d=>({dir:d,cookies:cookieFilesIn(d)}))};
+}
 // 自動遷移：舊版 login 存 <base>/fb-profile，後端讀 user_data/fb-profile。
 // 候選舊路徑：本檔同層 fb-profile、以及 releases/<v> 執行時 base 層 ../../fb-profile。
 function dirNonEmpty(d){ try{ return fs.readdirSync(d).length>0; }catch(e){ return false; } }
@@ -114,6 +137,7 @@ function status(nowMs) {
     playwrightInstalled: pw,
     profileExists: profile,
     profileDir: PROFILE,
+    profileDiag: profileDiag(),
     lastSyncAt: state.lastSyncAt,
     lastError: state.lastError,
     lastErrorAt: state.lastErrorAt,
@@ -1034,9 +1058,13 @@ async function checkLogin(page, ctx) {
   if (signals.checkpoint || /checkpoint|two_step_verification/.test(url)) {
     throw makeBlocker('FB 要求身份驗證/帳號檢查，請執行 start-fb-login.bat 由 Shin 本人完成驗證後再試', 'FB_CHECKPOINT');
   }
-  if (/\/login(\.php)?(\?|$|\/)/.test(url) || signals.passVisible || !hasSession) {
-    throw makeBlocker('FB 登入態失效，請重新執行 start-fb-login.bat 由 Shin 本人登入', 'FB_LOGIN_EXPIRED');
+  const loginPage = /\/login(\.php)?(\?|$|\/)/.test(url) || signals.passVisible;
+  // 寬鬆判定：有 c_user 就信任登入態（passVisible 可能是頁面殘留欄位誤判）；
+  // 無 c_user 但頁面已是貼文內容（非登入頁）也放行擷取，不因 cookie 讀取異常誤擋。
+  if (loginPage && !hasSession) {
+    throw makeBlocker('FB 登入態失效，請重新執行 login_fb.bat 由 Shin 本人登入（診斷 profile='+PROFILE+' url='+url+' hasSession='+hasSession+' passVisible='+signals.passVisible+'）', 'FB_LOGIN_EXPIRED');
   }
+  if (!hasSession) console.log('[fb-connector] 警告：未讀到 c_user cookie，但頁面非登入頁，放行擷取 url='+url);
 }
 
 async function expandComments(page, options) {
