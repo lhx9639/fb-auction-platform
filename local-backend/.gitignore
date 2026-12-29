@@ -1,3 +1,9 @@
 data.json
 fb-profile/
 node_modules/
+user_data/
+releases/
+watchdog.log
+watchdog.log.1
+current.json
+.watchdog-tmp/

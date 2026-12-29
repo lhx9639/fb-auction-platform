@@ -14,3 +14,12 @@ android-shell/local.properties
 # Deprecated Capacitor remote app dependencies
 android-app/node_modules/
 node_modules/
+
+# FB login session / local data — NEVER commit (資安紅線)
+local-backend/fb-profile/
+local-backend/data.json
+local-backend/*.log
+fb-profile/
+.env
+*.cookie
+*cookie*.json

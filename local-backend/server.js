@@ -1,9 +1,15 @@
-// FB競標智慧平台 本機後端 v0.3 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
+// FB競標智慧平台 本機後端 v0.4 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
 // 啟動: node server.js  (PORT 預設 8787, 綁 0.0.0.0 供 Tailscale 連入)
 const http=require('http'),fs=require('fs'),path=require('path');
-const PORT=process.env.PORT||8787, DB=path.join(__dirname,'data.json');
-let db={posts:[],lots:[],giveaways:[],audit:[]};
+const PORT=process.env.PORT||8787;
+const USER_DATA=process.env.USER_DATA_DIR||path.join(__dirname,'user_data');
+try{fs.mkdirSync(USER_DATA,{recursive:true})}catch(e){}
+if(!process.env.FB_PROFILE_DIR)process.env.FB_PROFILE_DIR=path.join(USER_DATA,'fb-profile');
+const DB=path.join(USER_DATA,'data.json');
+if(!fs.existsSync(DB)&&fs.existsSync(path.join(__dirname,'data.json'))){try{fs.copyFileSync(path.join(__dirname,'data.json'),DB)}catch(e){}}
+let db={posts:[],lots:[],giveaways:[],audit:[],settings:{selfNames:['Shin','Shin Han'],protectedNames:['張睿'],dryRun:true}};
 try{db=JSON.parse(fs.readFileSync(DB,'utf8'))}catch(e){}
+db.settings=Object.assign({selfNames:['Shin','Shin Han'],protectedNames:['張睿'],dryRun:true},db.settings||{});
 const save=()=>fs.writeFileSync(DB,JSON.stringify(db,null,2));
 const audit=m=>{db.audit.unshift({at:new Date().toISOString(),m});db.audit=db.audit.slice(0,200);save()};
 const send=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))};
@@ -114,48 +120,144 @@ function parsePost(text){
     closeAt:rules.closeAt,increment:rules.increment,extensionMinutes:rules.extensionMinutes};
 }
 
+
+// ---------- v0.4 真平台：匯入/同步/排程/代標 ----------
+const bidLocks=new Set(); let syncing=new Set();
+function enqueueMarket(lot){const r=engine.marketRoute(lot);
+  lot.market={status:'queued',source:r.source,reason:r.reason,gradeStrict:r.gradeStrict,queuedAt:new Date().toISOString(),price:null};}
+function createPostFromParsed(url,parsed,extra={}){
+  const old=db.posts.filter(p=>p.url===url||(extra.finalUrl&&p.finalUrl===extra.finalUrl)).map(p=>p.id);
+  if(old.length){db.posts=db.posts.filter(p=>!old.includes(p.id));db.lots=db.lots.filter(l=>!old.includes(l.postId));}
+  const anti=engine.detectAntiSnipe((parsed.info||'')+'\n'+(extra.mainText||''),extra.authorComments||[]);
+  const post={id:++seq,url,finalUrl:extra.finalUrl||url,title:parsed.title||'競標文',info:parsed.info||'',
+    rules:parsed.rules||{},closeAt:parsed.closeAt||null,increment:parsed.increment||100,
+    extensionMinutes:parsed.extensionMinutes??anti.minutes,antiSnipe:anti,author:extra.author||null,
+    source:parsed.source||'manual',createdAt:new Date().toISOString(),lastSyncAt:extra.fetchedAt||null,lastSyncError:null};
+  db.posts.unshift(post);
+  parsed.lots.slice().sort((a,b)=>a.floor-b.floor).forEach(l=>{
+    const lot={id:++seq,postId:post.id,floor:l.floor,title:l.title,description:l.description||'',
+      thumb:l.thumb||null,commentId:l.commentId||null,startPrice:l.startPrice??null,buyNowPrice:l.buyNowPrice??null,
+      currentPrice:null,highestBidder:null,lastBidAt:null,cap:null,triggerPrice:null,status:'watch',starred:false,updatedAt:null};
+    enqueueMarket(lot);db.lots.push(lot);});
+  if(parsed.bids)applyBids(post,parsed.bids);
+  audit('拆標 '+post.title+' '+parsed.lots.length+'樓 來源='+post.source+' 防尾='+anti.mode+(anti.minutes?anti.minutes+'分':'')+' 結標='+(post.closeAt||'未解析'));
+  save();return post;}
+function applyBids(post,bids){let updated=0;
+  for(const lot of db.lots.filter(l=>l.postId===post.id)){const hit=bids[lot.floor];if(!hit)continue;
+    if(hit.price!==(lot.currentPrice??null)||hit.bidder!==lot.highestBidder){
+      if(lot.highestBidder&&db.settings.selfNames.includes(lot.highestBidder)&&!db.settings.selfNames.includes(hit.bidder))lot.outbidAt=new Date().toISOString();
+      lot.currentPrice=hit.price;lot.highestBidder=hit.bidder;lot.lastBidAt=hit.at&&/\d{4}-/.test(hit.at)?hit.at:new Date().toISOString();
+      lot.updatedAt=new Date().toISOString();updated++;}}
+  return updated;}
+async function syncPostNow(post){
+  if(syncing.has(post.id))return{skipped:true};
+  syncing.add(post.id);
+  try{const fetched=await fbConnector.fetchPost(post.finalUrl||post.url);
+    const lots=db.lots.filter(l=>l.postId===post.id);
+    const{parseBidComments}=fbConnector;
+    const r=parseBidComments(fetched.comments,lots);
+    const updated=applyBids(post,r.bids);
+    const authorComments=fetched.comments.filter(c=>c.author===post.author||c.author===fetched.author);
+    post.antiSnipe=engine.detectAntiSnipe(post.info||'',authorComments);
+    post.lastSyncAt=new Date().toISOString();post.lastSyncError=null;post.finalUrl=fetched.finalUrl||post.finalUrl;
+    audit('FB同步 '+post.title+' 更新'+updated+'樓 留言'+fetched.comments.length+' unmapped'+r.unmapped);save();
+    return{ok:true,updated,comments:fetched.comments.length,unmapped:r.unmapped};
+  }catch(e){post.lastSyncError=e.message;save();throw e;}
+  finally{syncing.delete(post.id);}}
+async function maybeBid(post,lot){
+  const lots=db.lots.filter(l=>l.postId===post.id);
+  const d=engine.decideBid({post,lot,lots,now:new Date(),selfNames:db.settings.selfNames,protectedNames:db.settings.protectedNames});
+  lot.decision=d;
+  if(d.action!=='bid')return d;
+  const key=lot.id+':'+d.amount;
+  if(bidLocks.has(key))return{action:'wait',reason:'冪等鎖：同樓同額已派送'};
+  bidLocks.add(key);
+  try{
+    if(db.settings.dryRun){audit('[Dry-Run] 將出價 '+post.title+' '+lot.floor+'樓 '+d.amount+'（'+d.reason+'）未真送出');save();
+      return{action:'dry-run',amount:d.amount,reason:d.reason};}
+    await syncPostNow(post); // 出價前硬檢核：即時重抓
+    const d2=engine.decideBid({post,lot,lots:db.lots.filter(l=>l.postId===post.id),now:new Date(),selfNames:db.settings.selfNames,protectedNames:db.settings.protectedNames});
+    if(d2.action!=='bid'){audit('出價前檢核取消 '+lot.floor+'樓：'+d2.reason);save();return d2;}
+    const r=await fbConnector.placeBid(post,lot,d2.amount);
+    lot.currentPrice=d2.amount;lot.highestBidder=db.settings.selfNames[0];lot.updatedAt=new Date().toISOString();
+    audit('已出價 '+post.title+' '+lot.floor+'樓 '+d2.amount+' via='+r.via);save();
+    return{action:'bid',amount:d2.amount,via:r.via};
+  }catch(e){audit('出價失敗 '+lot.floor+'樓：'+e.message);save();return{action:'error',reason:e.message};}
+  finally{setTimeout(()=>bidLocks.delete(key),60000);}}
+// 排程：1秒 tick 判讀代標；同步依 syncIntervalMs 分級（尾盤5秒）
+if(require.main===module)setInterval(async()=>{const now=Date.now();
+  for(const post of db.posts){
+    const lots=db.lots.filter(l=>l.postId===post.id);
+    const armed=lots.filter(l=>l.status==='armed');
+    if(!armed.length&&!lots.some(l=>l.starred))continue;
+    const interval=engine.syncIntervalMs(post,lots,new Date());
+    const last=post.lastSyncAt?Date.parse(post.lastSyncAt):0;
+    if(now-last>=interval&&fbConnector.status().ready)syncPostNow(post).catch(()=>{});
+    for(const lot of armed)await maybeBid(post,lot);
+  }},1000);
+// 背景查價佇列骨架：只分流排隊，不假裝查到價（SNK/Collectr 串接前 status=queued）
+if(require.main===module)setInterval(()=>{for(const lot of db.lots)if(lot.market&&lot.market.status==='queued'&&lot.market.source==='manual')
+  {lot.market.status='manual';lot.market.reason+='（需手動查價）';save();}},30000);
+
 // ---------- HTTP ----------
 const fbConnector=require('./fb-connector');
+const engine=require('./engine');
+const VERSION='0.4.0';
 let seq=Date.now();
 const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://x');
  if(u.pathname==='/'||u.pathname==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'public','index.html')))}
- if(u.pathname==='/health')return send(res,200,{ok:true,service:'FB競標智慧平台',version:'0.3.0',time:new Date().toISOString()});
+ if(u.pathname==='/health')return send(res,200,{ok:true,service:'FB競標智慧平台',version:VERSION,time:new Date().toISOString()});
  if(u.pathname==='/api/status'){const order=new Map(db.posts.map((p,i)=>[p.id,i]));
    const lots=[...db.lots].sort((a,b)=>(order.get(a.postId)??99)-(order.get(b.postId)??99)||a.floor-b.floor); // 正序
-   return send(res,200,{posts:db.posts,lots,giveaways:db.giveaways,audit:db.audit.slice(0,30),serverTime:new Date().toISOString()});}
+   const now=new Date();
+   const posts=db.posts.map(p=>{const pl=db.lots.filter(l=>l.postId===p.id);
+     return {...p,effectiveClose:engine.effectiveClose(p,pl,now),syncIntervalMs:engine.syncIntervalMs(p,pl,now)}});
+   return send(res,200,{posts,lots,giveaways:db.giveaways,audit:db.audit.slice(0,30),
+     settings:db.settings,connector:fbConnector.status(),version:VERSION,serverTime:now.toISOString()});}
+
+ if(req.method==='POST'&&u.pathname==='/api/import'){ // 只丟連結自動拆樓
+   const b=await body(req);if(!b.url||!/facebook\.com|fb\.com/.test(b.url))return send(res,400,{error:'請貼 FB 競標文連結'});
+   try{const fetched=await fbConnector.fetchPost(b.url);
+     const parsed=fbConnector.splitFetched(fetched,parsePost);
+     if(!parsed.lots.length)return send(res,422,{error:'抓到貼文但拆不出樓層，請檢查是否為競標文或用手貼內文備援',finalUrl:fetched.finalUrl});
+     const post=createPostFromParsed(b.url,parsed,{finalUrl:fetched.finalUrl,author:fetched.author,mainText:fetched.mainText,fetchedAt:fetched.fetchedAt,
+       authorComments:fetched.comments.filter(c=>c.author===fetched.author)});
+     return send(res,200,{ok:true,post,floors:parsed.lots.length,source:parsed.source});}
+   catch(e){return send(res,e.blocker?501:500,{ok:false,blocker:!!e.blocker,reason:e.message,steps:e.steps||null});}}
+ if(req.method==='POST'&&u.pathname==='/api/settings'){const b=await body(req);
+   ['selfNames','protectedNames','dryRun'].forEach(k=>{if(b[k]!==undefined)db.settings[k]=b[k]});
+   audit('設定更新 dryRun='+db.settings.dryRun);save();return send(res,200,{ok:true,settings:db.settings});}
+ if(req.method==='POST'&&u.pathname==='/api/post'){const b=await body(req);const post=db.posts.find(p=>p.id==b.id);
+   if(!post)return send(res,404,{error:'post not found'});
+   if(b.antiSnipe)post.antiSnipe={...post.antiSnipe,...b.antiSnipe};
+   if(b.closeAt!==undefined)post.closeAt=b.closeAt;if(b.increment)post.increment=b.increment;
+   save();return send(res,200,{ok:true,post});}
+ if(req.method==='POST'&&u.pathname==='/api/update/check'){ // 手機觸發 watchdog 檢查更新
+   try{fs.writeFileSync(path.join(USER_DATA,'update-request.flag'),new Date().toISOString());}catch(e){}
+   return send(res,200,{ok:true,reason:'已通知 watchdog 檢查更新（watchdog 未運行時下次啟動處理）'});}
  if(u.pathname==='/api/fb/status')return send(res,200,fbConnector.status());
- if(req.method==='POST'&&u.pathname==='/api/split'){ // 拆標: 只認編號樓層
+ if(req.method==='POST'&&u.pathname==='/api/split'){ // 手貼內文離線備援
    const b=await body(req); if(!b.url||/facebook\.com|fb\.com/.test(b.url)===false)return send(res,400,{error:'請貼 FB 競標文連結'});
    const parsed=parsePost(b.text||'');
    if(!parsed.lots.length)return send(res,400,{error:'未找到編號樓層（1. 2. 3. …），請貼上完整競標文內文'});
-   // 同連結重拆: 先清舊文舊樓，避免重複累積
-   const old=db.posts.filter(p=>p.url===b.url).map(p=>p.id);
-   if(old.length){db.posts=db.posts.filter(p=>!old.includes(p.id));db.lots=db.lots.filter(l=>!old.includes(l.postId));}
-   const post={id:++seq,url:b.url,title:b.title||parsed.title,info:parsed.info,rules:parsed.rules,
-     closeAt:b.closeAt||parsed.closeAt,increment:b.increment||parsed.increment||100,
-     extensionMinutes:parsed.extensionMinutes,createdAt:new Date().toISOString()};
-   db.posts.unshift(post);
-   parsed.lots.slice().reverse().forEach(l=>db.lots.unshift({id:++seq,postId:post.id,floor:l.floor,title:l.title,
-     description:l.description,startPrice:l.startPrice??null,buyNowPrice:l.buyNowPrice??null,
-     currentPrice:null,highestBidder:null,cap:null,triggerPrice:null,status:'watch',updatedAt:null}));
-   audit('拆標 '+post.title+' '+parsed.lots.length+'樓 結標='+(post.closeAt||'未解析')+' 增額='+post.increment);save();
+   if(b.title)parsed.title=b.title; if(b.closeAt)parsed.closeAt=b.closeAt; if(b.increment)parsed.increment=b.increment;
+   parsed.source='manual';
+   const post=createPostFromParsed(b.url,parsed,{mainText:b.text||''});
    return send(res,200,{ok:true,post,floors:parsed.lots.length});}
  if(req.method==='POST'&&u.pathname==='/api/lot'){const b=await body(req);const lot=db.lots.find(l=>l.id==b.id);if(!lot)return send(res,404,{error:'lot not found'});
-   ['cap','triggerPrice','currentPrice','highestBidder','status','title'].forEach(k=>{if(b[k]!==undefined)lot[k]=b[k]});
+   ['cap','triggerPrice','currentPrice','highestBidder','status','title','starred','buyNowPrice'].forEach(k=>{if(b[k]!==undefined)lot[k]=b[k]});
+   if(lot.cap!=null){const post=db.posts.find(p=>p.id===lot.postId);
+     const nb=engine.nextBid(lot,post?post.increment:100);
+     if(lot.cap<nb&&!(lot.currentPrice!=null&&db.settings.selfNames.includes(lot.highestBidder)))
+       return send(res,400,{error:'頂標須 ≥ 下一口 '+nb});lot.status='armed';}
+   else if(b.cap===null)lot.status='watch';
    lot.updatedAt=new Date().toISOString();audit('更新樓層 '+lot.floor+' 頂標='+(lot.cap??'—'));save();return send(res,200,{ok:true,lot});}
  if(req.method==='POST'&&u.pathname==='/api/giveaway'){const b=await body(req);const g={id:++seq,url:b.url,title:b.title||'推文抽獎',status:'pending'};db.giveaways.unshift(g);save();return send(res,200,{ok:true,g});}
- if(req.method==='POST'&&u.pathname==='/api/fb/sync'){ // Phase2 FB 連接器同步（筆電瀏覽器登入態）
+ if(req.method==='POST'&&u.pathname==='/api/fb/sync'){
    const b=await body(req);const post=db.posts.find(p=>p.id==b.postId);
    if(!post)return send(res,404,{error:'post not found'});
-   try{const r=await fbConnector.syncPost(post);
-     let updated=0;
-     for(const lot of db.lots.filter(l=>l.postId===post.id)){
-       const hit=r.bids[lot.floor];
-       if(hit&&hit.price!==(lot.currentPrice??null)){lot.currentPrice=hit.price;lot.highestBidder=hit.bidder;
-         lot.updatedAt=new Date().toISOString();updated++;}}
-     audit('FB同步 '+post.title+' 更新'+updated+'樓');save();
-     return send(res,200,{ok:true,updated,comments:r.comments});}
+   try{const r=await syncPostNow(post);return send(res,200,{ok:true,...r});}
    catch(e){return send(res,e.blocker?501:500,{ok:false,blocker:!!e.blocker,reason:e.message,steps:e.steps||null});}}
  if(req.method==='POST'&&u.pathname==='/api/sync'){ // 舊端點: 導向 FB 連接器, 未就緒誠實回報
    const st=fbConnector.status();

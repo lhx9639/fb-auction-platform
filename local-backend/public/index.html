@@ -11,6 +11,8 @@ button{background:#E2B95F;color:#111;border:0;border-radius:10px;padding:10px 14
 .ghost{background:none;border:1px solid rgba(255,255,255,.2);color:#EDEEF2}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(19,22,29,.85);backdrop-filter:blur(18px);border-top:1px solid rgba(255,255,255,.1)}
 nav button{flex:1;background:none;color:#8B92A5;padding:14px 0}nav button.on{color:#E2B95F}
+.alert{background:#3a1414;border:1px solid #e05f5f;color:#ffb4b4;border-radius:16px;padding:12px 14px;margin:12px 16px;font-weight:700}
+.thumb{width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-bottom:8px}
 .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.grid b{font-size:17px}
 </style></head><body>
 <header><h1>FB競標<span class="gold">智慧平台</span></h1><div class="sub" id="st">本機後端連線中…</div></header>
@@ -21,19 +23,28 @@ let tab='home',S={lots:[],posts:[],giveaways:[]};
 const tabs=[['home','首頁'],['armed','待代標'],['push','推文'],['more','更多']];
 async function load(){try{S=await(await fetch('/api/status')).json();document.getElementById('st').textContent='本機後端已連線 · '+new Date().toLocaleTimeString()}catch(e){document.getElementById('st').textContent='後端未連線'}render()}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function lotCard(l){return `<div class="card"><b>${l.floor}樓</b> ${esc(l.title)}${l.description?`<div class="muted" style="white-space:pre-line;margin-top:4px">${esc(l.description)}</div>`:''}<div class="grid" style="margin-top:10px">
+function lotCard(l){return `<div class="card">${l.thumb?`<img class="thumb" src="${esc(l.thumb)}">`:''}<b>${l.floor}樓</b> ${esc(l.title)} <button class="ghost" style="padding:2px 8px" onclick="star(${l.id},${l.starred?0:1})">${l.starred?'★':'☆'}</button>${l.market?`<div class="muted">市價：${l.market.price??('查價'+(l.market.status==='queued'?'排隊中':l.market.status)+' · '+esc(l.market.source)))}</div>`:''}${l.updatedAt?`<div class="muted">${Math.max(0,Math.round((Date.now()-Date.parse(l.updatedAt))/1000))}秒前更新</div>`:''}${l.description?`<div class="muted" style="white-space:pre-line;margin-top:4px">${esc(l.description)}</div>`:''}<div class="grid" style="margin-top:10px">
 <div><div class="muted">現價</div><b class="num">${l.currentPrice??'—'}</b></div>
 <div><div class="muted">最高者</div><b>${esc(l.highestBidder??'待核對')}</b></div>
 <div><div class="muted">頂標</div><b class="num gold">${l.cap??'未設'}</b></div></div>
 <div class="armrow" style="margin-top:10px"><input id="cap${l.id}" type="number" placeholder="頂標" value="${l.cap??''}">
 <button onclick="setCap(${l.id})">武裝</button></div></div>`}
-async function setCap(id){const v=document.getElementById('cap'+id).value;await fetch('/api/lot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,cap:v?+v:null,status:v?'armed':'watch'})});load()}
+async function setCap(id){const v=document.getElementById('cap'+id).value;const r=await(await fetch('/api/lot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,cap:v?+v:null})})).json();if(r.error)alert(r.error);load()}
+async function star(id,v){await fetch('/api/lot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,starred:!!v})});load()}
+async function importUrl(){const url=document.getElementById('url').value;const r=await(await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})).json();
+ alert(r.ok?('自動拆出 '+r.floors+' 樓'):((r.reason||r.error||'匯入失敗')+(r.steps?'\n'+r.steps.join('\n'):'')));load()}
+async function toggleDry(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dryRun:!(S.settings&&S.settings.dryRun)})});load()}
+async function checkUpdate(){const r=await(await fetch('/api/update/check',{method:'POST'})).json();alert(r.reason)}
 async function split(){const url=document.getElementById('url').value,text=document.getElementById('text').value;
  const r=await(await fetch('/api/split',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,text})})).json();
  alert(r.ok?('拆出 '+r.floors+' 樓'):(r.error||'失敗'));load()}
 async function fbSync(postId){const r=await(await fetch('/api/fb/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId})})).json();
  alert(r.ok?('同步完成：更新 '+r.updated+' 樓（留言 '+r.comments+' 則）'):((r.reason||'同步失敗')+(r.steps?'\n'+r.steps.join('\n'):'')));load()}
 function ruleBar(p){const r=p.rules||{};const chips=[];
+ const ec=p.effectiveClose&&p.effectiveClose.postClose;
+ if(ec){const sec=Math.round((Date.parse(ec)-Date.now())/1000);chips.push(sec>0?('倒數 '+Math.floor(sec/60)+'分'+(sec%60)+'秒'):'已結標')}
+ if(p.antiSnipe)chips.push(p.antiSnipe.mode==='none'?'無防尾':(p.antiSnipe.mode==='single'?'單樓延':'全圖延')+p.antiSnipe.minutes+'分');
+ if(p.lastSyncAt)chips.push(Math.max(0,Math.round((Date.now()-Date.parse(p.lastSyncAt))/1000))+'秒前同步');
  if(p.closeAt)chips.push('結標 '+new Date(p.closeAt).toLocaleString());
  if(p.increment!=null)chips.push('增額 '+p.increment);
  if(r.startPrice!=null)chips.push('起標 '+r.startPrice);
@@ -41,10 +52,12 @@ function ruleBar(p){const r=p.rules||{};const chips=[];
  return chips.map(c=>`<span class="chip num">${esc(c)}</span>`).join('')}
 function render(){document.getElementById('nav').innerHTML=tabs.map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('');
  const v=document.getElementById('view');
- if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上完整內文（認 1. / 1️⃣ / 第1組 編號樓層；FB 連接器就緒後可自動同步現價）"></textarea><button onclick="split()">送拆標</button></div>`+(S.posts.map(p=>`<div class="card"><b>${esc(p.title)}</b><div style="margin-top:6px">${ruleBar(p)}</div>${p.info?`<details style="margin-top:6px"><summary class="muted">主文/規則</summary><div class="muted" style="white-space:pre-line;margin-top:4px">${esc(p.info)}</div></details>`:''}<div style="margin-top:10px"><button class="ghost" onclick="fbSync(${p.id})">同步現價</button></div></div>`+S.lots.filter(l=>l.postId===p.id).sort((a,b)=>a.floor-b.floor).map(lotCard).join('')).join('')||'<div class="card muted">尚無樓層</div>');
+ const armed=S.lots.some(l=>l.status==='armed');
+ const alertHtml=(armed&&S.connector&&(S.connector.offline||!S.connector.ready))?`<div class="alert">⚠ 連接器離線/未就緒，武裝樓可能漏標，請手動接手！${esc(S.connector.blocker||S.connector.lastError||'')}</div>`:'';
+ if(tab==='home')v.innerHTML=alertHtml+`<div class="card"><b>丟連結自動拆標</b><input id="url" placeholder="FB 競標文連結（/share/p/ 也可以）"><button onclick="importUrl()">自動拆標</button><details style="margin-top:8px"><summary class="muted">離線備援：手貼內文</summary><textarea id="text" rows="5" placeholder="貼上完整內文（認 1. / 1️⃣ / 第1組 編號樓層）"></textarea><button class="ghost" onclick="split()">手貼拆標</button></details></div>`+(S.posts.map(p=>`<div class="card"><b>${esc(p.title)}</b><div style="margin-top:6px">${ruleBar(p)}</div>${p.info?`<details style="margin-top:6px"><summary class="muted">主文/規則</summary><div class="muted" style="white-space:pre-line;margin-top:4px">${esc(p.info)}</div></details>`:''}<div style="margin-top:10px"><button class="ghost" onclick="fbSync(${p.id})">同步現價</button></div></div>`+S.lots.filter(l=>l.postId===p.id).sort((a,b)=>a.floor-b.floor).map(lotCard).join('')).join('')||'<div class="card muted">尚無樓層</div>');
  if(tab==='armed')v.innerHTML=S.lots.filter(l=>l.status==='armed').sort((a,b)=>a.floor-b.floor).map(lotCard).join('')||'<div class="card muted">尚無待代標（設頂標即武裝）</div>';
  if(tab==='push')v.innerHTML=S.giveaways.map(g=>`<div class="card">${g.title}<div class="muted">${g.url}</div></div>`).join('')||'<div class="card muted">尚無推文抽獎</div>';
- if(tab==='more'){v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.3 · FB 連接器骨架已就緒（筆電登入後同步現價）<br>T-6 代標執行器/巡查/查價尚未串接，不冒充完成<br>APK 更新與版本資訊在 App 設定</div><div class="muted" id="fbst" style="margin-top:8px">FB 連接器狀態讀取中…</div></div>`;
+ if(tab==='more'){v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.4 · 真 FB 連接器（丟連結自動拆樓/同步/防尾代標）<br>查價背景佇列已分流排隊，SNK/Collectr 價格串接前不假裝有價<br>APK 更新與版本資訊在 App 設定</div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="toggleDry()">Dry-Run：${S.settings&&S.settings.dryRun?'開（不真出價）':'關（真出價）'}</button><button class="ghost" onclick="checkUpdate()">檢查後端更新</button></div><div class="muted" id="fbst" style="margin-top:8px">FB 連接器狀態讀取中…</div></div>`;
   fetch('/api/fb/status').then(r=>r.json()).then(s=>{const el=document.getElementById('fbst');if(el)el.textContent=s.ready?'FB 連接器：已就緒，可同步現價':'FB 連接器未就緒：'+s.blocker+'（'+s.steps.join('；')+'）'}).catch(()=>{});}}
-load();setInterval(load,30000);
+load();setInterval(load,5000);
 </script></body></html>

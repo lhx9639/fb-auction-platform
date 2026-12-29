@@ -1,1 +1,18 @@
-{"description":"FB競標智慧平台本機後端（核心零依賴；playwright-core 為 Phase 2 FB 連接器選配）","engines":{"node":">=18"},"name":"fb-auction-local-backend","optionalDependencies":{"playwright-core":"^1.49.0"},"private":true,"scripts":{"fb-login":"node fb-connector.js login","fb-status":"node fb-connector.js status","start":"node server.js","test":"node test-split.js && node test-fb-parse.js"},"version":"0.3.0"}
+{
+  "description": "FB競標智慧平台本機後端（核心零依賴；playwright-core 為 Phase 2 FB 連接器選配）",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "fb-auction-local-backend",
+  "optionalDependencies": {
+    "playwright-core": "^1.49.0"
+  },
+  "private": true,
+  "scripts": {
+    "fb-login": "node fb-connector.js login",
+    "fb-status": "node fb-connector.js status",
+    "start": "node server.js",
+    "test": "node test-split.js && node test-fb-parse.js && node test-fb-connector.js && node test-engine.js && node test-watchdog.js"
+  },
+  "version": "0.4.0"
+}
