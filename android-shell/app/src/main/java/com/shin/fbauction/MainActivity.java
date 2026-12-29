@@ -885,15 +885,26 @@ public class MainActivity extends Activity {
                             PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
                 }
                 sessionId = installer.createSession(params);
-                try (PackageInstaller.Session session = installer.openSession(sessionId);
-                     InputStream in = new java.io.FileInputStream(apkFile);
-                     OutputStream out = session.openWrite("fb-auction.apk", 0, apkFile.length())) {
-                    byte[] buffer = new byte[64 * 1024];
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
+                // PackageInstaller.Session.commit() throws
+                // IllegalStateException("Files still open") if any stream
+                // from openWrite() is still open, so the write stream must
+                // be fsynced AND closed (and the input closed) BEFORE
+                // commit — not left to try-with-resources, which only
+                // closes after the commit call inside the block.
+                try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                    OutputStream out = session.openWrite(
+                            "fb-auction.apk", 0, apkFile.length());
+                    try (InputStream in = new java.io.FileInputStream(apkFile)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                        }
+                        out.flush();
+                        session.fsync(out);
+                    } finally {
+                        out.close();
                     }
-                    session.fsync(out);
                     Intent statusIntent = new Intent(this, InstallStatusReceiver.class)
                             .setAction(InstallStatusReceiver.ACTION_INSTALL_STATUS);
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -903,6 +914,9 @@ public class MainActivity extends Activity {
                     PendingIntent pending = PendingIntent.getBroadcast(
                             this, sessionId, statusIntent, flags);
                     session.commit(pending.getIntentSender());
+                    // Committed: the system owns the session now; do not
+                    // abandon it in the catch path below.
+                    sessionId = -1;
                 }
             } catch (Exception e) {
                 Log.w(TAG, "PackageInstaller session failed", e);
