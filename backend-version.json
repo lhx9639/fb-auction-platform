@@ -1,8 +1,8 @@
 {
-  "changelog": "watchdog輪詢60秒+backend-version cache-busting繞CDN快取",
+  "changelog": "FB瀏覽器風控修正(viewport null+最大化/移除自動化特徵/Chrome優先)+watchdog自我更新",
   "minNode": "18.0.0",
-  "sha256": "7ace100507fd96d945217f191444464118fcd51665f04e38d4c379b642d003bf",
-  "version": "0.4.2",
-  "versionCode": 4,
-  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/e9464d5d56ecfec6588399e440b25dd405315aa7.zip"
+  "sha256": "8d2ce76a7da6cdcf434193ea17ecb83ca4845cd06584b25bb81af4de688ea837",
+  "version": "0.4.3",
+  "versionCode": 5,
+  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/f2549918f90641847ff3b55bfe8f071d10fbd262.zip"
 }
