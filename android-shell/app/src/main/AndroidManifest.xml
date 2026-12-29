@@ -3,7 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- One-tap self-update: install the downloaded APK via FileProvider. -->
+    <!-- One-tap self-update: PackageInstaller session (InstallStatusReceiver). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Cleartext allowed: the platform URL is user-pasted at first launch

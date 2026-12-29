@@ -9,6 +9,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInstaller;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
+import android.app.PendingIntent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -41,7 +45,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
@@ -49,6 +52,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -105,6 +110,9 @@ public class MainActivity extends Activity {
     private volatile boolean downloadCancelled = false;
     private volatile boolean updateCheckInFlight = false;
     private String pendingUpdateApkUrl = null;
+    private static volatile MainActivity foreground;
+
+    static MainActivity foregroundActivity() { return foreground; }
     private String latestWebBuildVersion = null;
 
     // ------------------------------------------------------------------ UI
@@ -112,6 +120,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        foreground = this;
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         Window window = getWindow();
@@ -220,9 +229,11 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("平台目前沒有公開的固定網址（正式平台在 Muse App 內），"
-                + "所以這個 App 不寫死猜測網址。之後有固定網址時貼上即可，"
-                + "儲存前會驗證是不是平台；FB 貼文連結會被擋下。");
+        hint.setText("平台目前沒有公開的固定網址，正式 VIP 主平台在 Muse App 內"
+                + "（Library／側邊欄「FB競標智慧平台」），請先在那裡使用。"
+                + "這個 App 不寫死猜測網址，未設定平台網址前不能拆標、也不會放行。"
+                + "之後有固定網址時貼上即可，儲存前會驗證是不是平台；"
+                + "FB 貼文連結會被擋下。");
         hint.setTextColor(COLOR_MUTED);
         hint.setTextSize(14f);
         hint.setPadding(0, dp(12), 0, dp(20));
@@ -844,18 +855,119 @@ public class MainActivity extends Activity {
         }, "update-download").start();
     }
 
+    /**
+     * Install via PackageInstaller session API: no ACTION_VIEW chooser
+     * (Termux etc.), and InstallStatusReceiver surfaces the real failure
+     * code. Before committing, verify the downloaded APK is this package,
+     * a newer versionCode, and signed with the SAME certificate as the
+     * installed app — a wrong/debug-signed asset (e.g. clobbered release)
+     * is rejected here with a clear message instead of 「未安裝應用程式」.
+     */
     private void installApk(File apkFile) {
-        try {
-            Uri uri = FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, apkFile);
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-        } catch (Exception e) {
-            Log.w(TAG, "Install launch failed", e);
-            toast("無法開啟安裝程式，請稍後再試");
+        String problem = verifyUpdateApk(apkFile);
+        if (problem != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle("更新包驗證失敗，未安裝")
+                    .setMessage(problem)
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
         }
+        new Thread(() -> {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            int sessionId = -1;
+            try {
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    params.setRequireUserAction(
+                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                }
+                sessionId = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(sessionId);
+                     InputStream in = new java.io.FileInputStream(apkFile);
+                     OutputStream out = session.openWrite("fb-auction.apk", 0, apkFile.length())) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    session.fsync(out);
+                    Intent statusIntent = new Intent(this, InstallStatusReceiver.class)
+                            .setAction(InstallStatusReceiver.ACTION_INSTALL_STATUS);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        flags |= PendingIntent.FLAG_MUTABLE;
+                    }
+                    PendingIntent pending = PendingIntent.getBroadcast(
+                            this, sessionId, statusIntent, flags);
+                    session.commit(pending.getIntentSender());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "PackageInstaller session failed", e);
+                if (sessionId >= 0) {
+                    try { installer.abandonSession(sessionId); } catch (Exception ignored) {}
+                }
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("安裝失敗")
+                        .setMessage("無法建立安裝工作階段：" + e.getMessage())
+                        .setPositiveButton("知道了", null)
+                        .show());
+            }
+        }, "update-install").start();
+    }
+
+    /** Returns null if OK, else a user-facing reason. */
+    private String verifyUpdateApk(File apkFile) {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo archive = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(),
+                    PackageManager.GET_SIGNING_CERTIFICATES);
+            if (archive == null) {
+                return "下載的檔案不是有效的 APK（INSTALL_FAILED_INVALID_APK）。";
+            }
+            if (!getPackageName().equals(archive.packageName)) {
+                return "下載的 APK 套件名稱不符：" + archive.packageName
+                        + "（預期 " + getPackageName() + "），已拒絕安裝。";
+            }
+            long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? archive.getLongVersionCode() : archive.versionCode;
+            if (archiveCode <= currentVersionCode()) {
+                return "下載的版本 v" + archive.versionName + " (" + archiveCode
+                        + ") 沒有比目前 v" + currentVersionName() + " ("
+                        + currentVersionCode() + ") 新，已拒絕安裝。";
+            }
+            String mine = signingCertSha256(pm.getPackageInfo(getPackageName(),
+                    PackageManager.GET_SIGNING_CERTIFICATES));
+            String theirs = signingCertSha256(archive);
+            if (mine == null || theirs == null || !mine.equals(theirs)) {
+                return "下載的 APK 簽章與目前 App 不一致，已拒絕安裝"
+                        + "（避免 INSTALL_FAILED_UPDATE_INCOMPATIBLE）。\n\n"
+                        + "目前 App 簽章 SHA-256：\n" + mine + "\n\n"
+                        + "下載 APK 簽章 SHA-256：\n" + theirs;
+            }
+            return null;
+        } catch (Exception e) {
+            Log.w(TAG, "verifyUpdateApk failed", e);
+            return "無法驗證下載的 APK：" + e.getMessage();
+        }
+    }
+
+    private String signingCertSha256(PackageInfo info) throws Exception {
+        SigningInfo signing = info.signingInfo;
+        if (signing == null) return null;
+        Signature[] sigs = signing.hasMultipleSigners()
+                ? signing.getApkContentsSigners()
+                : signing.getSigningCertificateHistory();
+        if (sigs == null || sigs.length == 0) return null;
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(sigs[0].toByteArray());
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) {
+            if (sb.length() > 0) sb.append(':');
+            sb.append(String.format("%02X", b));
+        }
+        return sb.toString();
     }
 
     private JSONObject fetchJson(String url) throws Exception {

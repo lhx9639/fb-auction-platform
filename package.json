@@ -1,1 +1,9 @@
-{"dependencies":{"@capacitor/android":"^6.2.0","@capacitor/core":"^6.2.0"},"devDependencies":{"@capacitor/cli":"^6.2.0"},"name":"fb-auction-platform","private":true,"scripts":{"sync":"cap sync android"},"version":"0.1.0"}
+{
+  "name": "fb-auction-platform",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Legacy Capacitor remote is DISABLED (2026-12-29): it built a debug-signed APK on every push and clobbered apk-latest, breaking fixed-signing updates. Capacitor deps intentionally removed so .github/workflows/build-android.yml fails before publishing. Only publisher: build-apk.yml (android-shell, fixed keystore). Delete build-android.yml in GitHub UI when possible (Muse GitHub App lacks workflow-write permission).",
+  "scripts": {
+    "sync": "echo 'Capacitor remote disabled; use android-shell + build-apk.yml' && exit 1"
+  }
+}
