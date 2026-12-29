@@ -1,8 +1,8 @@
 {
-  "changelog": "真FB連接器:丟連結自動拆樓/原子同步/防尾三模式/Dry-Run代標/watchdog自動升級回滾",
+  "changelog": "修前端卡連線中(lotCard模板多一括號語法錯誤)+先渲染骨架+8秒逾時+index no-store",
   "minNode": "18.0.0",
-  "sha256": "PENDING",
-  "version": "0.4.0",
-  "versionCode": 2,
-  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/refs/heads/main.zip"
+  "sha256": "065834a75f89e7eda5bb3dd5a6cf532d39521d28d9db1da8ea73ba49d113ddc0",
+  "version": "0.4.1",
+  "versionCode": 3,
+  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/513948c3630f1d25a8e47cb1f62138629c6deec9.zip"
 }
