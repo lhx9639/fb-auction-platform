@@ -1,4 +1,4 @@
-// FB競標智慧平台 本機後端 v0.4 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
+// FB競標智慧平台 本機後端 v0.4.1 — 核心零依賴 Node >=18（FB 連接器為選配，見 fb-connector.js）
 // 啟動: node server.js  (PORT 預設 8787, 綁 0.0.0.0 供 Tailscale 連入)
 const http=require('http'),fs=require('fs'),path=require('path');
 const PORT=process.env.PORT||8787;
@@ -224,11 +224,11 @@ const engine=require('./engine');
 const risk=require('./risk');
 const {notify}=require('./notify');
 const push=(type,title,body)=>notify(USER_DATA,type,title,body).catch(()=>{});
-const VERSION='0.4.0';
+const VERSION='0.4.1';
 let seq=Date.now();
 const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://x');
- if(u.pathname==='/'||u.pathname==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'public','index.html')))}
+ if(u.pathname==='/'||u.pathname==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(fs.readFileSync(path.join(__dirname,'public','index.html')))}
  if(u.pathname==='/health')return send(res,200,{ok:true,service:'FB競標智慧平台',version:VERSION,time:new Date().toISOString()});
  if(u.pathname==='/api/status'){const order=new Map(db.posts.map((p,i)=>[p.id,i]));
    const lots=[...db.lots].sort((a,b)=>(order.get(a.postId)??99)-(order.get(b.postId)??99)||a.floor-b.floor); // 正序
