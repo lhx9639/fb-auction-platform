@@ -1,8 +1,8 @@
 {
-  "changelog": "修前端卡連線中(lotCard模板多一括號語法錯誤)+先渲染骨架+8秒逾時+index no-store",
+  "changelog": "watchdog輪詢60秒+backend-version cache-busting繞CDN快取",
   "minNode": "18.0.0",
-  "sha256": "065834a75f89e7eda5bb3dd5a6cf532d39521d28d9db1da8ea73ba49d113ddc0",
-  "version": "0.4.1",
-  "versionCode": 3,
-  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/513948c3630f1d25a8e47cb1f62138629c6deec9.zip"
+  "sha256": "7ace100507fd96d945217f191444464118fcd51665f04e38d4c379b642d003bf",
+  "version": "0.4.2",
+  "versionCode": 4,
+  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/e9464d5d56ecfec6588399e440b25dd405315aa7.zip"
 }
