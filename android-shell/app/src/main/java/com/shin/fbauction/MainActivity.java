@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
     private volatile boolean downloadCancelled = false;
     private volatile boolean updateCheckInFlight = false;
     private String pendingUpdateApkUrl = null;
+    private Toast currentToast = null;
     private static volatile MainActivity foreground;
 
     static MainActivity foregroundActivity() { return foreground; }
@@ -703,7 +704,8 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     updateCheckInFlight = false;
                     if (manual) {
-                        toast("檢查更新失敗，請確認網路後再試");
+                        showUpdateError("檢查更新", "無法取得版本資訊，請確認網路後再試。"
+                                + "\n\n原始錯誤：" + e);
                     }
                 });
             }
@@ -712,6 +714,7 @@ public class MainActivity extends Activity {
 
     private void showUpdateDialog(String remoteName, int remoteCode, String changelog,
                                   String apkUrl, boolean force) {
+        cancelToast();
         String message = "新版本 v" + remoteName + " (" + remoteCode + ")\n"
                 + "目前版本 v" + currentVersionName() + " (" + currentVersionCode() + ")"
                 + (changelog.isEmpty() ? "" : "\n\n" + changelog);
@@ -833,6 +836,23 @@ public class MainActivity extends Activity {
                     conn.disconnect();
                 }
 
+                // Integrity check: must be a ZIP (APK) and match the
+                // advertised length, else we downloaded an HTML error
+                // page or a truncated file.
+                if (total > 0 && done != total) {
+                    throw new IllegalStateException(
+                            "下載不完整：收到 " + done + " bytes，預期 " + total + " bytes");
+                }
+                try (InputStream head = new java.io.FileInputStream(apkFile)) {
+                    int b0 = head.read();
+                    int b1 = head.read();
+                    if (b0 != 'P' || b1 != 'K') {
+                        throw new IllegalStateException(
+                                "下載的檔案不是 APK（檔頭非 ZIP PK，大小 "
+                                        + apkFile.length() + " bytes）");
+                    }
+                }
+
                 final File ready = apkFile;
                 runOnUiThread(() -> {
                     dialog.dismiss();
@@ -849,7 +869,8 @@ public class MainActivity extends Activity {
                 deleteQuietly(apkFile);
                 runOnUiThread(() -> {
                     dialog.dismiss();
-                    toast("下載更新失敗，請確認網路後再試（更多 → 手動檢查更新）");
+                    showUpdateError("下載", "下載更新失敗，請確認網路後再試"
+                            + "（更多 → 手動檢查更新）。\n\n原始錯誤：" + e);
                 });
             }
         }, "update-download").start();
@@ -864,6 +885,29 @@ public class MainActivity extends Activity {
      * is rejected here with a clear message instead of 「未安裝應用程式」.
      */
     private void installApk(File apkFile) {
+        if (!canInstallPackages()) {
+            // Permission may have been revoked / reset by reinstall:
+            // guide to the system setting, never abort silently.
+            new AlertDialog.Builder(this)
+                    .setTitle("需要允許安裝")
+                    .setMessage("尚未允許這個 App 安裝未知應用程式，"
+                            + "所以系統不會彈出安裝畫面。點「前往設定」開啟允許後，"
+                            + "再點一次手動檢查更新。")
+                    .setPositiveButton("前往設定", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) {
+                            showUpdateError("開啟設定",
+                                    "無法開啟系統設定，請手動到設定中允許安裝未知應用程式。"
+                                            + "\n\n原始錯誤：" + e);
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         String problem = verifyUpdateApk(apkFile);
         if (problem != null) {
             new AlertDialog.Builder(this)
@@ -881,8 +925,12 @@ public class MainActivity extends Activity {
                         PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(getPackageName());
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Explicitly require the system confirmation UI.
+                    // NOT_REQUIRED is only honoured for trusted
+                    // installers; here it can leave the session waiting
+                    // with no UI at all (silent disappearance).
                     params.setRequireUserAction(
-                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                            PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
                 }
                 sessionId = installer.createSession(params);
                 // PackageInstaller.Session.commit() throws
@@ -913,10 +961,26 @@ public class MainActivity extends Activity {
                     }
                     PendingIntent pending = PendingIntent.getBroadcast(
                             this, sessionId, statusIntent, flags);
+                    final long commitAt = System.currentTimeMillis();
                     session.commit(pending.getIntentSender());
                     // Committed: the system owns the session now; do not
                     // abandon it in the catch path below.
                     sessionId = -1;
+                    runOnUiThread(() -> {
+                        toast("已送出安裝，等待系統確認畫面…");
+                        // Watchdog: if no install status arrives, say so
+                        // loudly instead of silently doing nothing.
+                        mainHandler.postDelayed(() -> {
+                            if (InstallStatusReceiver.lastStatusAt < commitAt
+                                    && !isFinishing()) {
+                                showUpdateError("等待系統安裝回應",
+                                        "已把更新包交給系統安裝器，但 20 秒內沒有收到"
+                                                + "任何安裝狀態（也沒有彈出確認畫面）。"
+                                                + "\n\n請確認已允許安裝未知應用程式，"
+                                                + "或手動下載 APK 覆蓋安裝。");
+                            }
+                        }, 20000);
+                    });
                 }
             } catch (Exception e) {
                 Log.w(TAG, "PackageInstaller session failed", e);
@@ -925,7 +989,7 @@ public class MainActivity extends Activity {
                 }
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("安裝失敗")
-                        .setMessage("無法建立安裝工作階段：" + e.getMessage())
+                        .setMessage("無法建立安裝工作階段。\n\n原始錯誤：" + e)
                         .setPositiveButton("知道了", null)
                         .show());
             }
@@ -1168,6 +1232,26 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        cancelToast();
+        currentToast = Toast.makeText(this, message, Toast.LENGTH_SHORT);
+        currentToast.show();
+    }
+
+    private void cancelToast() {
+        if (currentToast != null) {
+            currentToast.cancel();
+            currentToast = null;
+        }
+    }
+
+    /** Never swallow an update failure: always a dialog with the stage
+     *  and the raw error, never just closing the progress box. */
+    private void showUpdateError(String stage, String detail) {
+        cancelToast();
+        new AlertDialog.Builder(this)
+                .setTitle("更新失敗（" + stage + "）")
+                .setMessage(detail)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 }

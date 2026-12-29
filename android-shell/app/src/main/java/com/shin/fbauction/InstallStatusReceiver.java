@@ -21,15 +21,21 @@ public class InstallStatusReceiver extends BroadcastReceiver {
     private static final String TAG = "FbAuctionShell";
     public static final String ACTION_INSTALL_STATUS =
             "com.shin.fbauction.INSTALL_STATUS";
+    /** Timestamp of the last status received; MainActivity's watchdog
+     *  uses it to detect a session that never reports back. */
+    public static volatile long lastStatusAt = 0L;
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        lastStatusAt = System.currentTimeMillis();
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999);
         String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         Log.i(TAG, "Install status=" + status + " message=" + message);
 
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            Intent confirm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                    : intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm != null) {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try {
@@ -37,9 +43,14 @@ public class InstallStatusReceiver extends BroadcastReceiver {
                     return;
                 } catch (Exception e) {
                     Log.w(TAG, "Cannot launch install confirmation", e);
+                    show(context, "安裝失敗（開啟確認畫面）",
+                            "無法開啟系統安裝確認畫面。\n\n原始錯誤：" + e);
+                    return;
                 }
             }
-            show(context, "安裝失敗", "無法開啟系統安裝確認畫面，請稍後再試。");
+            show(context, "安裝失敗（開啟確認畫面）",
+                    "系統要求使用者確認，但沒有提供確認畫面（EXTRA_INTENT 為空）。"
+                            + "\n\n系統訊息：" + message);
             return;
         }
 

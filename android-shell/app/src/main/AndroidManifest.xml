@@ -28,6 +28,18 @@
             </intent-filter>
         </activity>
 
+        <!-- PackageInstaller session results. MUST be declared here:
+             without it the explicit PendingIntent broadcast is never
+             delivered, STATUS_PENDING_USER_ACTION never arrives, and
+             the update silently disappears after download. -->
+        <receiver
+            android:name=".InstallStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shin.fbauction.INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="com.shin.fbauction.fileprovider"
