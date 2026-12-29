@@ -1,10 +1,16 @@
 @echo off
 chcp 65001 >nul
 cd /d %~dp0
-where node >nul 2>nul || (echo [錯誤] 請先安裝 Node.js LTS: https://nodejs.org & pause & exit /b 1)
-echo FB競標智慧平台 Watchdog 啟動中（自動升級 + 壞版回滾 + 崩潰重啟）
-echo 後端: http://localhost:8787/health   紀錄: watchdog.log
-echo 視窗不要關，關掉 = watchdog 與後端一起停。停止請按 Ctrl+C。
+where node >nul 2>nul
+if errorlevel 1 goto nonode
+echo FB Auction Platform Watchdog starting (auto update + rollback + crash restart)
+echo Backend: http://localhost:8787/health   Log: watchdog.log
+echo Keep this window open. Closing it stops watchdog and backend. Press Ctrl+C to stop.
 node watchdog.js
-echo watchdog 已停止。
+echo Watchdog stopped.
 pause
+exit /b 0
+:nonode
+echo [ERROR] Node.js not found. Install Node.js LTS from https://nodejs.org then run this file again.
+pause
+exit /b 1

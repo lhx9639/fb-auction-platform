@@ -1,11 +1,25 @@
 @echo off
 chcp 65001 >nul
 cd /d %~dp0
-where node >nul 2>nul || (echo 請先安裝 Node.js LTS: https://nodejs.org & pause & exit /b 1)
-if not exist node_modules\playwright-core (
-  echo 首次使用：安裝 FB 連接器選配依賴 playwright-core...
-  call npm install --omit=dev || (echo npm install 失敗，請檢查網路後重試 & pause & exit /b 1)
-)
-echo 即將開啟瀏覽器，請 Shin 本人登入 FB（程式不經手密碼），登入後關閉瀏覽器視窗即可。
+where node >nul 2>nul
+if errorlevel 1 goto nonode
+if exist node_modules\playwright-core goto run
+echo First run: installing playwright-core...
+call npm install --omit=dev
+if errorlevel 1 goto npmfail
+:run
+echo A browser will open. Log in to Facebook yourself.
+echo The program never sees your password.
+echo After login, close the browser window to save the session.
+echo Session is stored only in the local fb-profile folder. Do not share it.
 node fb-connector.js login
 pause
+exit /b 0
+:nonode
+echo [ERROR] Node.js not found. Install Node.js LTS from https://nodejs.org then run this file again.
+pause
+exit /b 1
+:npmfail
+echo [ERROR] npm install failed. Check your network and try again.
+pause
+exit /b 1
