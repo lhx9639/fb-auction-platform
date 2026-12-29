@@ -1049,12 +1049,19 @@ public class MainActivity extends Activity {
     }
 
     private JSONObject fetchJson(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        // raw.githubusercontent.com serves Cache-Control: max-age=300, so a
+        // just-published version.json can read stale for up to 5 minutes.
+        // Cache-bust with a timestamp query + no-store headers.
+        String bust = url + (url.contains("?") ? "&" : "?") + "t="
+                + System.currentTimeMillis();
+        HttpURLConnection conn = (HttpURLConnection) new URL(bust).openConnection();
         conn.setInstanceFollowRedirects(true);
+        conn.setUseCaches(false);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("User-Agent", "FbAuctionShell/" + currentVersionName());
-        conn.setRequestProperty("Cache-Control", "no-cache");
+        conn.setRequestProperty("Cache-Control", "no-cache, no-store");
+        conn.setRequestProperty("Pragma", "no-cache");
         try {
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300) {
