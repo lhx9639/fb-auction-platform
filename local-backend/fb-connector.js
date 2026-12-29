@@ -7,11 +7,14 @@
 const fs = require('fs');
 const path = require('path');
 
-function cookieFilesIn(d){const out=[];for(const rel of ['Default/Network/Cookies','Default/Cookies','Network/Cookies','Cookies']){try{const st=fs.statSync(path.join(d,rel));if(st.size>0)out.push({rel,size:st.size,mtimeMs:st.mtimeMs})}catch(e){}}return out}
+function cookieFilesIn(d){const out=[];for(const rel of ['Default/Network/Cookies','Default/Cookies','Network/Cookies','Cookies']){try{const st=fs.statSync(path.join(d,rel));if(st.size>0){let hasCUser=false;try{hasCUser=fs.readFileSync(path.join(d,rel),'latin1').includes('c_user')}catch(e){}out.push({rel,size:st.size,mtimeMs:st.mtimeMs,hasCUser})}}catch(e){}}return out}
+function profileHasCUser(d){return cookieFilesIn(d).some(c=>c.hasCUser)}
 function profileCandidates(){
   const list=[];
   const add=d=>{if(d){const r=path.resolve(d);if(!list.includes(r))list.push(r)}};
   add(process.env.FB_PROFILE_DIR);
+  if(process.env.FB_PROFILE_DIR)add(path.resolve(process.env.FB_PROFILE_DIR,'..','..','fb-profile'));
+  if(process.env.USER_DATA_DIR)add(path.join(path.dirname(path.resolve(process.env.USER_DATA_DIR)),'fb-profile'));
   if(process.env.USER_DATA_DIR)add(path.join(path.resolve(process.env.USER_DATA_DIR),'fb-profile'));
   add(path.join(__dirname,'user_data','fb-profile'));
   add(path.resolve(__dirname,'..','user_data','fb-profile'));
@@ -24,7 +27,7 @@ function profileCandidates(){
 function resolveProfile(){
   const cands=profileCandidates();
   let best=null;
-  for(const d of cands){const cf=cookieFilesIn(d);if(!cf.length)continue;const mt=Math.max(...cf.map(x=>x.mtimeMs));if(!best||mt>best.mt)best={dir:d,mt}}
+  for(const d of cands){const cf=cookieFilesIn(d);if(!cf.length)continue;const mt=Math.max(...cf.map(x=>x.mtimeMs));const cu=cf.some(c=>c.hasCUser)?1:0;if(!best||cu>best.cu||(cu===best.cu&&mt>best.mt))best={dir:d,mt,cu}}
   return best?best.dir:cands[0];
 }
 const PROFILE = resolveProfile();
@@ -38,13 +41,14 @@ function profileDiag(){
 function dirNonEmpty(d){ try{ return fs.readdirSync(d).length>0; }catch(e){ return false; } }
 function migrateLegacyProfile(){
   try{
-    const candidates=[path.join(__dirname,'fb-profile'),path.resolve(__dirname,'..','..','fb-profile')];
+    const candidates=profileCandidates().filter(d=>d!==PROFILE);
     for(const legacy of candidates){
       if(path.resolve(legacy)===PROFILE || !dirNonEmpty(legacy)) continue;
       if(dirNonEmpty(PROFILE)){
         // 兩邊都有：舊路徑較新（剛登入完）才換，舊的備份不刪；新路徑較新則保留
         const mt=d=>{let m=0;for(const f of ['','Default','Default/Cookies','Default/Network/Cookies']){try{m=Math.max(m,fs.statSync(path.join(d,f)).mtimeMs)}catch(e){}}return m};
-        if(mt(legacy)<=mt(PROFILE)) continue;
+        if(profileHasCUser(PROFILE) && !profileHasCUser(legacy)) continue;
+        if(profileHasCUser(PROFILE)===profileHasCUser(legacy) && mt(legacy)<=mt(PROFILE)) continue;
         const bak=PROFILE+'.bak-'+Date.now();
         try{ fs.renameSync(PROFILE,bak); console.log('[fb-connector] 舊登入態備份至 '+bak); }catch(e){ continue; }
       }

@@ -300,7 +300,15 @@ function createWatchdog(options) {
         try { fs.renameSync(src, dest); log('遷移 ' + name + ' → user_data/' + name); }
         catch (e) { log('遷移 ' + name + ' 失敗（不覆蓋、不刪除）: ' + e.message); }
       } else if (fs.existsSync(src) && fs.existsSync(dest)) {
-        log('注意：' + name + ' 同時存在於 base 與 user_data，保留兩邊不覆蓋；server 應讀 user_data 那份');
+        // fb-profile 兩邊都有：以「Cookies 含 c_user（真的登入過）」為準，較新/有登入的覆蓋，舊的備份不刪
+        const hasCU=d=>['Default/Network/Cookies','Default/Cookies','Network/Cookies','Cookies'].some(rel=>{try{return fs.readFileSync(path.join(d,rel),'latin1').includes('c_user')}catch(e){return false}});
+        if(name==='fb-profile' && hasCU(src) && !hasCU(dest)){
+          const bak=dest+'.bak-'+Date.now();
+          try{ fs.renameSync(dest,bak); fs.renameSync(src,dest); log('遷移 fb-profile（base 含登入態）→ user_data/fb-profile，舊空 profile 備份至 '+bak); }
+          catch(e){ log('fb-profile 遷移失敗（不刪除）: '+e.message); }
+        } else {
+          log('注意：' + name + ' 同時存在於 base 與 user_data，保留兩邊不覆蓋；server 應讀 user_data 那份');
+        }
       }
     }
   }
