@@ -1,8 +1,8 @@
 {
-  "changelog": "FB瀏覽器風控修正(viewport null+最大化/移除自動化特徵/Chrome優先)+watchdog自我更新",
+  "changelog": "登入態路徑統一user_data/fb-profile+舊fb-profile自動遷移",
   "minNode": "18.0.0",
-  "sha256": "8d2ce76a7da6cdcf434193ea17ecb83ca4845cd06584b25bb81af4de688ea837",
-  "version": "0.4.3",
-  "versionCode": 5,
-  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/f2549918f90641847ff3b55bfe8f071d10fbd262.zip"
+  "sha256": "b2d23ae5bea9e60da47a1393408e57906fe0d0e172a782c951b4f33d0860c724",
+  "version": "0.4.4",
+  "versionCode": 6,
+  "zipUrl": "https://github.com/lhx9639/fb-auction-platform/archive/8cc897fad5eba385e509a9f277176903ad302dfd.zip"
 }
