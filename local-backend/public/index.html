@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FB競標智慧平台</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0A0B0E;color:#EDEEF2;font-family:system-ui,"Noto Sans TC",sans-serif;padding-bottom:76px}
+header{padding:18px 16px 8px}h1{font-size:20px;margin:0}.gold{color:#E2B95F}.sub{color:#8B92A5;font-size:12px;margin-top:4px}
+.card{background:#13161D;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:14px;margin:12px 16px}
+.num{font-variant-numeric:tabular-nums}.muted{color:#8B92A5;font-size:12px}
+input,textarea{width:100%;background:#0A0B0E;color:#EDEEF2;border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:10px;margin:6px 0}
+button{background:#E2B95F;color:#111;border:0;border-radius:10px;padding:10px 14px;font-weight:700}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(19,22,29,.85);backdrop-filter:blur(18px);border-top:1px solid rgba(255,255,255,.1)}
+nav button{flex:1;background:none;color:#8B92A5;padding:14px 0}nav button.on{color:#E2B95F}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.grid b{font-size:17px}
+</style></head><body>
+<header><h1>FB競標<span class="gold">智慧平台</span></h1><div class="sub" id="st">本機後端連線中…</div></header>
+<main id="view"></main>
+<nav id="nav"></nav>
+<script>
+let tab='home',S={lots:[],posts:[],giveaways:[]};
+const tabs=[['home','首頁'],['armed','待代標'],['push','推文'],['more','更多']];
+async function load(){try{S=await(await fetch('/api/status')).json();document.getElementById('st').textContent='本機後端已連線 · '+new Date().toLocaleTimeString()}catch(e){document.getElementById('st').textContent='後端未連線'}render()}
+function lotCard(l){return `<div class="card"><b>${l.floor}樓</b> ${l.title}<div class="grid" style="margin-top:10px">
+<div><div class="muted">現價</div><b class="num">${l.currentPrice??'—'}</b></div>
+<div><div class="muted">最高者</div><b>${l.highestBidder??'待核對'}</b></div>
+<div><div class="muted">頂標</div><b class="num gold">${l.cap??'未設'}</b></div></div>
+<div style="margin-top:10px;display:flex;gap:8px"><input id="cap${l.id}" type="number" placeholder="頂標" value="${l.cap??''}">
+<button onclick="setCap(${l.id})">武裝</button></div></div>`}
+async function setCap(id){const v=document.getElementById('cap'+id).value;await fetch('/api/lot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,cap:v?+v:null,status:v?'armed':'watch'})});load()}
+async function split(){const url=document.getElementById('url').value,text=document.getElementById('text').value;
+ const r=await(await fetch('/api/split',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,text})})).json();
+ alert(r.ok?('拆出 '+r.floors+' 樓'):(r.error||'失敗'));load()}
+function render(){document.getElementById('nav').innerHTML=tabs.map(t=>`<button class="${tab===t[0]?'on':''}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('');
+ const v=document.getElementById('view');
+ if(tab==='home')v.innerHTML=`<div class="card"><b>貼競標文拆標</b><input id="url" placeholder="FB 競標文連結"><textarea id="text" rows="5" placeholder="貼上內文，一行一樓"></textarea><button onclick="split()">送拆標</button></div>`+(S.lots.map(lotCard).join('')||'<div class="card muted">尚無樓層</div>');
+ if(tab==='armed')v.innerHTML=S.lots.filter(l=>l.status==='armed').map(lotCard).join('')||'<div class="card muted">尚無待代標（設頂標即武裝）</div>';
+ if(tab==='push')v.innerHTML=S.giveaways.map(g=>`<div class="card">${g.title}<div class="muted">${g.url}</div></div>`).join('')||'<div class="card muted">尚無推文抽獎</div>';
+ if(tab==='more')v.innerHTML=`<div class="card"><b>更多</b><div class="muted" style="margin-top:8px">本機後端 v0.1 · 同步/代標執行器尚未串接，現價手動更新<br>APK 更新與版本資訊在 App 設定</div></div>`;}
+load();setInterval(load,30000);
+</script></body></html>
