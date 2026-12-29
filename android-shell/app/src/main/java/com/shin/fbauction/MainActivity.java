@@ -21,6 +21,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.DownloadListener;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -81,11 +82,22 @@ public class MainActivity extends Activity {
     private static final int COLOR_GOLD = Color.parseColor("#E8B84B");
     private static final int COLOR_TEXT = Color.parseColor("#F2F3F5");
     private static final int COLOR_MUTED = Color.parseColor("#9AA0AE");
+    private static final int COLOR_RED = Color.parseColor("#FF6B6B");
+    // No fixed public platform URL exists yet (Space public link blocked,
+    // backend runs in Muse runtime). When one exists, set it here and
+    // first launch goes straight to the platform.
+    private static final String DEFAULT_PLATFORM_URL = "";
+    private static final String FB_WARNING =
+            "這是 FB 貼文連結，不是代標平台網址！請先進入平台首頁再貼連結拆標";
 
     private SharedPreferences prefs;
     private WebView webView;
     private View setupView;
     private EditText setupUrlInput;
+    private TextView setupError;
+    private View fallbackBar;
+    private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable loadTimeoutRunnable;
     private ProgressBar pageProgress;
 
     private ValueCallback<Uri[]> filePathCallback;
@@ -110,7 +122,9 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BG);
 
-        root.addView(buildTopBar());
+        fallbackBar = buildTopBar();
+        fallbackBar.setVisibility(View.GONE);
+        root.addView(fallbackBar);
 
         pageProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pageProgress.setMax(100);
@@ -131,11 +145,20 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         String platformUrl = getPlatformUrl();
-        if (platformUrl == null) {
+        if (platformUrl != null && isFacebookHost(Uri.parse(platformUrl).getHost())) {
+            prefs.edit().remove(KEY_PLATFORM_URL).apply();
+            platformUrl = null;
+            showSetup(null);
+            showSetupError(FB_WARNING + "（已清除先前誤存的 FB 連結）");
+        } else if (platformUrl == null && !DEFAULT_PLATFORM_URL.isEmpty()) {
+            savePlatformUrl(DEFAULT_PLATFORM_URL);
+            hideSetup();
+            loadPlatform(DEFAULT_PLATFORM_URL);
+        } else if (platformUrl == null) {
             showSetup(null);
         } else {
             hideSetup();
-            webView.loadUrl(platformUrl);
+            loadPlatform(platformUrl);
         }
 
         // Silent update check on every launch.
@@ -197,9 +220,9 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("平台目前沒有公開的固定網址，所以這個 App 不寫死任何網址。"
-                + "請貼上平台網址，儲存後之後開啟就會直接載入；"
-                + "網址只存在這支手機，隨時可在「更多 → 修改平台網址」更換。");
+        hint.setText("平台目前沒有公開的固定網址（正式平台在 Muse App 內），"
+                + "所以這個 App 不寫死猜測網址。之後有固定網址時貼上即可，"
+                + "儲存前會驗證是不是平台；FB 貼文連結會被擋下。");
         hint.setTextColor(COLOR_MUTED);
         hint.setTextSize(14f);
         hint.setPadding(0, dp(12), 0, dp(20));
@@ -213,6 +236,12 @@ public class MainActivity extends Activity {
         setupUrlInput.setSingleLine(false);
         box.addView(setupUrlInput, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setupError = new TextView(this);
+        setupError.setTextColor(COLOR_RED);
+        setupError.setTextSize(14f);
+        setupError.setPadding(0, dp(10), 0, 0);
+        setupError.setVisibility(View.GONE);
+        box.addView(setupError);
 
         Button paste = new Button(this);
         paste.setText("從剪貼簿貼上");
@@ -240,16 +269,7 @@ public class MainActivity extends Activity {
         save.setAllCaps(false);
         save.setTextColor(Color.BLACK);
         save.setBackgroundColor(COLOR_GOLD);
-        save.setOnClickListener(v -> {
-            String normalized = normalizeUrl(setupUrlInput.getText().toString());
-            if (normalized == null) {
-                toast("網址格式不正確，請貼上完整的 https:// 網址");
-                return;
-            }
-            savePlatformUrl(normalized);
-            hideSetup();
-            webView.loadUrl(normalized);
-        });
+        save.setOnClickListener(v -> validateAndSave(setupUrlInput.getText().toString(), true));
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         saveLp.topMargin = dp(12);
@@ -258,6 +278,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSetup(String prefill) {
+        fallbackBar.setVisibility(View.VISIBLE);
         setupView.setVisibility(View.VISIBLE);
         webView.setVisibility(View.GONE);
         if (prefill != null) {
@@ -266,6 +287,7 @@ public class MainActivity extends Activity {
     }
 
     private void hideSetup() {
+        fallbackBar.setVisibility(View.GONE);
         setupView.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
     }
@@ -312,13 +334,16 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
+                cancelLoadTimeout();
+                injectMoreSection(view);
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request,
                                         WebResourceError error) {
                 if (request.isForMainFrame()) {
-                    toast("頁面載入失敗，請確認網路後點「重新整理」");
+                    fallbackBar.setVisibility(View.VISIBLE);
+                    toast("頁面載入失敗，請確認網路後點「重新整理」或「更多 → 修改平台網址」");
                 }
             }
         });
@@ -391,6 +416,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        wv.addJavascriptInterface(new ShellBridge(), "FbAuctionShell");
         wv.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
@@ -605,17 +631,8 @@ public class MainActivity extends Activity {
                 .setTitle("修改平台網址")
                 .setMessage("貼上新的平台網址，儲存後立即載入。")
                 .setView(input)
-                .setPositiveButton("儲存並開啟", (d, w) -> {
-                    String normalized = normalizeUrl(input.getText().toString());
-                    if (normalized == null) {
-                        toast("網址格式不正確，請貼上完整的 https:// 網址");
-                        return;
-                    }
-                    savePlatformUrl(normalized);
-                    hideSetup();
-                    webView.clearCache(true);
-                    webView.loadUrl(normalized);
-                })
+                .setPositiveButton("儲存並開啟", (d, w) ->
+                        validateAndSave(input.getText().toString(), false))
                 .setNeutralButton("清除網址", (d, w) -> {
                     prefs.edit().remove(KEY_PLATFORM_URL).apply();
                     showSetup(null);
@@ -878,6 +895,96 @@ public class MainActivity extends Activity {
         prefs.edit().putString(KEY_PLATFORM_URL, url).apply();
     }
 
+    private void showSetupError(String msg) {
+        if (setupError != null) { setupError.setText(msg); setupError.setVisibility(View.VISIBLE); }
+        toast(msg);
+    }
+    private boolean isFacebookHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase();
+        return h.equals("facebook.com") || h.endsWith(".facebook.com")
+                || h.equals("fb.com") || h.endsWith(".fb.com")
+                || h.equals("fb.watch") || h.endsWith(".fb.watch");
+    }
+    /** Guard + verify platform marker before saving; never save FB links. */
+    private void validateAndSave(String raw, boolean fromSetup) {
+        String normalized = normalizeUrl(raw);
+        if (normalized == null) { showSetupError("網址格式不正確，請貼上完整的 https:// 網址"); return; }
+        if (isFacebookHost(Uri.parse(normalized).getHost())) { showSetupError(FB_WARNING); return; }
+        toast("驗證平台網址中…");
+        new Thread(() -> {
+            String err = verifyPlatformUrl(normalized);
+            runOnUiThread(() -> {
+                if (err != null) { showSetupError(err); return; }
+                if (setupError != null) setupError.setVisibility(View.GONE);
+                savePlatformUrl(normalized);
+                hideSetup();
+                webView.clearCache(true);
+                loadPlatform(normalized);
+            });
+        }, "verify-url").start();
+    }
+    private String verifyPlatformUrl(String url) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(8000); conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", "FbAuctionShell/" + currentVersionName());
+            int status = conn.getResponseCode();
+            String finalHost = conn.getURL().getHost();
+            if (isFacebookHost(finalHost)) { conn.disconnect(); return FB_WARNING; }
+            if (status < 200 || status >= 400) { conn.disconnect(); return "驗證失敗：網址回應 HTTP " + status + "，未儲存"; }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                char[] buf = new char[4096]; int n;
+                while ((n = r.read(buf)) != -1 && sb.length() < 200000) sb.append(buf, 0, n);
+            } finally { conn.disconnect(); }
+            String body = sb.toString();
+            if (body.contains("FB競標") || body.contains("fbjing-biao") || body.contains("競標智慧平台")
+                    || body.contains("FbAuctionShell") || body.contains("fb-auction-platform")) return null;
+            return "驗證失敗：這個網址看起來不是代標平台，未儲存。請確認是平台首頁網址";
+        } catch (Exception e) {
+            return "驗證失敗：連不上這個網址（" + e.getClass().getSimpleName() + "），未儲存";
+        }
+    }
+    private void loadPlatform(String url) {
+        cancelLoadTimeout();
+        loadTimeoutRunnable = () -> {
+            fallbackBar.setVisibility(View.VISIBLE);
+            toast("載入超過 8 秒，可點「重新整理」或「更多 → 修改平台網址」");
+        };
+        mainHandler.postDelayed(loadTimeoutRunnable, 8000);
+        webView.loadUrl(url);
+    }
+    private void cancelLoadTimeout() {
+        if (loadTimeoutRunnable != null) mainHandler.removeCallbacks(loadTimeoutRunnable);
+    }
+    /** JS bridge used by injected 更多 section. */
+    public class ShellBridge {
+        @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> checkForUpdate(true)); }
+        @JavascriptInterface public void hotReload() { runOnUiThread(() -> hotReloadWeb()); }
+        @JavascriptInterface public void changeUrl() { runOnUiThread(() -> showChangeUrlDialog()); }
+        @JavascriptInterface public void versionInfo() { runOnUiThread(() -> showVersionInfo()); }
+        @JavascriptInterface public String versionName() { return currentVersionName(); }
+    }
+    /** Inject native actions into platform 更多 page when detected. */
+    private void injectMoreSection(WebView view) {
+        String js = "(function(){if(window.__fbShellInjected)return;window.__fbShellInjected=1;"
+          + "function add(){var t=document.body?document.body.innerText:'';"
+          + "if(t.indexOf('下載 Android APK')<0&&t.indexOf('網頁熱更新')<0)return;"
+          + "if(document.getElementById('fb-shell-section'))return;"
+          + "var d=document.createElement('div');d.id='fb-shell-section';"
+          + "d.style.cssText='margin:16px;padding:16px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:#13161D;color:#F2F3F5;font-family:sans-serif';"
+          + "d.innerHTML='<div style=\"font-weight:700;margin-bottom:10px\">App 殼 v'+FbAuctionShell.versionName()+'</div>';"
+          + "[['手動檢查更新','checkUpdate'],['網頁熱更新','hotReload'],['修改平台網址','changeUrl'],['版本資訊','versionInfo']].forEach(function(x){"
+          + "var b=document.createElement('button');b.textContent=x[0];"
+          + "b.style.cssText='display:block;width:100%;margin:8px 0;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:transparent;color:#E2B95F;font-size:15px';"
+          + "b.onclick=function(){FbAuctionShell[x[1]]()};d.appendChild(b)});"
+          + "document.body.appendChild(d)}"
+          + "setInterval(add,800);add()})()";
+        view.evaluateJavascript(js, null);
+    }
+
     /** Returns a normalized http(s) URL, or null when the input is not one. */
     private String normalizeUrl(String raw) {
         if (raw == null) {
@@ -896,7 +1003,7 @@ public class MainActivity extends Activity {
             return null;
         }
         String host = uri.getHost();
-        if (host == null || !host.contains(".")) {
+        if (host == null || (!host.contains(".") && !host.equals("localhost"))) {
             return null;
         }
         return url;
